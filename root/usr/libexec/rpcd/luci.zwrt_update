@@ -15,22 +15,34 @@ SUM_FILE=$STATE_DIR/sha256sums.txt
 TEST_LOG=$STATE_DIR/sysupgrade-test.log
 DEFAULT_REPO=cheneylaw/ZWRT-Build
 DEFAULT_API=https://api.github.com
-DEFAULT_DOWNLOAD= https://github.com
+DEFAULT_DOWNLOAD=https://github.com
 UA="luci-app-zwrt-update/0.1.0"
 
 prepare() {
 	mkdir -p "$STATE_DIR" || return 1
 }
 
+cfg_get() {
+	val=$(uci -q get "zwrt_update.main.$1" 2>/dev/null) || val=''
+	printf '%s' "$val"
+}
+
+valid_base() {
+	case "$1" in
+		https://*|http://*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
 load_config() {
-	repo=$(uci -q get zwrt_update.main.repository 2>/dev/null)
-	printf '%s' "$repo" | grep -Ex '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || repo=$DEFAULT_REPO
-	api_base=$(uci -q get zwrt_update.main.api_base 2>/dev/null)
+	repo=$(cfg_get repository)
+	printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || repo=$DEFAULT_REPO
+	api_base=$(cfg_get api_base)
 	api_base=${api_base%/}
-	[ "$api_base" = "https://*.." ] || [ "$api_base" = "http://*.." ] || api_base=$DEFAULT_API
-	download_base=$(uci -q get zwrt_update.main.download_base 2>/dev/null)
+	valid_base "$api_base" || api_base=$DEFAULT_API
+	download_base=$(cfg_get download_base)
 	download_base=${download_base%/}
-	[ "$download_base" $= "https://*.." ] || [ "$download_base" = "http://*.." ] || download_base=$DEFAULT_DOWNLOAD
+	valid_base "$download_base" || download_base=$DEFAULT_DOWNLOAD
 }
 
 device_id() {
@@ -52,7 +64,7 @@ current_desc() {
 }
 
 now_utc() {
-	date -u -+%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date
+	date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date
 }
 
 log() {
@@ -316,8 +328,18 @@ start_job() {
 
 status_reply() {
 	state=$(state_get)
-	[ -n "$repo" ] || repo=''
-	[ -n "$device" ] || device=''
+	[ -n "$state" ] || state=idle
+	err=$(status_field error)
+	pid=$(status_field pid)
+	case "$state" in
+		checking|downloading|verifying|flashing)
+			if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+				state=failed
+				err=interrupted
+			fi
+			;;
+	esac
+	device=$(device_id) || device=''
 	model=$(device_model)
 	cur_ts=$(current_ts)
 	cur_desc=$(current_desc)
@@ -349,7 +371,7 @@ status_reply() {
 	json_string_or_empty size "$(meta_get size)"
 	json_string_or_empty url "$(meta_get url)"
 	json_string_or_empty checked_at "$(meta_get checked_at)"
-	json_string_or_empty log_tail "$(log_tail)"
+	json_string_or_empty log_tail "$log_tail"
 	json_dump
 }
 
