@@ -154,7 +154,7 @@ return view.extend({
 			} else if (st.state === 'available') {
 				setMessage('发现新固件：' + (st.tag || st.latest), false);
 			} else if (st.state === 'up_to_date') {
-				setMessage('当前已是最新固件、', false);
+				setMessage('当前已是最新固件。', false);
 			} else if (st.state === 'unsupported') {
 				setMessage('该机型没有可在线刷入的 sysupgrade 固件。', true);
 			} else if (st.state === 'checking') {
@@ -168,7 +168,7 @@ return view.extend({
 			} else if (st.state === 'success') {
 				setMessage('固件刷入完成，设备正在重启…', false);
 			} else {
-				setMessage('尚未检查更新、', false);
+				setMessage('尚未检查更新。', false);
 			}
 
 			logEl.textContent = st.log_tail || '';
@@ -216,7 +216,7 @@ return view.extend({
 		const root = E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, [ 'ZWRT 固件更新' ]),
 			E('div', { 'class': 'cbi-map-descr' }, [
-				'从 GitHub Releases 检查当前机型的 ZWRT 固件。只下载并刷入同名机型的 squashfs-sysupgrade.bin，刷入前校验 SHA-256 和系统镜像兼容性，默认保留当前配置、'
+				'从 GitHub Releases 检查当前机型的 ZWRT 固件。只下载并刷入同名机型的 squashfs-sysupgrade.bin，刷入前校验 SHA-256 和系统镜像兼容性，默认保留当前配置。'
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'cbi-section-node' }, [
@@ -232,7 +232,8 @@ return view.extend({
 						' ',
 						upgradeBtn,
 						' ',
-						releaseLink�				]),
+						releaseLink
+					]),
 					confirmBox,
 					logDetails
 				])
