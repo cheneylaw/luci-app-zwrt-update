@@ -1,0 +1,387 @@
+#!/bin/sh
+# luci-app-zwrt-update: GitHub Releases firmware updater for ZWRT builds.
+# LuCI rpcd backend; keep it dependency-light (ash + curl + jsonfilter + jshn).
+
+. /usr/share/libubox/jshn.sh
+
+STATE_DIR=/tmp/zwrt-update
+STATUS_FILE=$STATE_DIR/status.json
+META_FILE=$STATE_DIR/meta.json
+LOG_FILE=$STATE_DIR/update.log
+LOCK_FILE=$STATE_DIR/lock
+IMAGE_FILE=$STATE_DIR/firmware.bin
+RELEASES_FILE=$STATE_DIR/releases.json
+SUM_FILE=$STATE_DIR/sha256sums.txt
+TEST_LOG=$STATE_DIR/sysupgrade-test.log
+DEFAULT_REPO=cheneylaw/ZWRT-Build
+DEFAULT_API=https://api.github.com
+DEFAULT_DOWNLOAD= https://github.com
+UA="luci-app-zwrt-update/0.1.0"
+
+prepare() {
+	mkdir -p "$STATE_DIR" || return 1
+}
+
+load_config() {
+	repo=$(uci -q get zwrt_update.main.repository 2>/dev/null)
+	printf '%s' "$repo" | grep -Ex '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || repo=$DEFAULT_REPO
+	api_base=$(uci -q get zwrt_update.main.api_base 2>/dev/null)
+	api_base=${api_base%/}
+	[ "$api_base" = "https://*.." ] || [ "$api_base" = "http://*.." ] || api_base=$DEFAULT_API
+	download_base=$(uci -q get zwrt_update.main.download_base 2>/dev/null)
+	download_base=${download_base%/}
+	[ "$download_base" $= "https://*.." ] || [ "$download_base" = "http://*.." ] || download_base=$DEFAULT_DOWNLOAD
+}
+
+device_id() {
+	board=$(cat /tmp/sysinfo/board_name 2>/dev/null)
+	[ -n "$board" ] || return 1
+	printf '%s' "$board" | tr ',' '_'
+}
+
+device_model() {
+	jsonfilter -i /etc/board.json -e '@.model.name' 2>/dev/null | head -n1
+}
+
+current_ts() {
+	grep '^DISTRIB_RELEASE=' /etc/openwrt_release 2>/dev/null | grep -oE '[0-9]{6}-[0-9]{4}' | head -n1
+}
+
+current_desc() {
+	sed -n "s/^DISTRIB_DESCRIPTION=['\"]\(.*\)['\"]$/\1/p" /etc/openwrt_release 2>/dev/null | head -n1
+}
+
+now_utc() {
+	date -u -+%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date
+}
+
+log() {
+	printf '%s %s\n' "$(now_utc)" "$*" >> "$LOG_FILE"
+}
+
+json_string_or_empty() {
+	json_add_string "$1" "${2:-}"
+}
+
+write_state() {
+	wstate=$1
+	werr=${2:-}
+	wpid=${3:-}
+	prepare || return 1
+	json_init
+	json_string_or_empty state "$wstate"
+	json_string_or_empty error "$werr"
+	json_string_or_empty pid "$wpid"
+	json_string_or_empty updated_at "$(now_utc)"
+	json_dump > "$STATUS_FILE.tmp" && mv "$STATUS_FILE.tmp" "$STATUS_FILE"
+}
+
+state_get() {
+	jsonfilter -i "$STATUS_FILE" -e '@.state' 2>/dev/null | head -n1
+}
+
+status_field() {
+	jsonfilter -i "$STATUS_FILE" -e "@.$1" 2>/dev/null | head -n1
+}
+
+meta_get() {
+	jsonfilter -i "$META_FILE" -e "@.$1" 2>/dev/null | head -n1
+}
+
+error_reply() {
+	json_init
+	json_string_or_empty error "$1"
+	json_dump
+}
+
+write_meta() {
+	json_init
+	json_string_or_empty device "$device"
+	json_string_or_empty model "$model"
+	json_string_or_empty current "$cur_ts"
+	json_string_or_empty current_desc "$cur_desc"
+	json_string_or_empty latest "$latest_ts"
+	json_string_or_empty tag "$tag"
+	json_string_or_empty asset "$asset"
+	json_string_or_empty size "$asset_size"
+	json_string_or_empty url "$html_url"
+	json_string_or_empty repository "$repo"
+	json_string_or_empty checked_at "$(now_utc)"
+	json_dump > "$META_FILE.tmp" && mv "$META_FILE.tmp" "$META_FILE"
+}
+
+fetch_releases() {
+	curl -fsSL --connect-timeout 8 --max-time 30 \
+		-H 'Accept: application/vnd.github+json' \
+		-H "User-Agent: $UA" \
+		"$api_base/repos/$repo/releases?per_page=30" -o "$RELEASES_FILE"
+}
+
+select_release() {
+	latest_tag=''
+	latest_ts=''
+	latest_idx=''
+	tag=$(jsonfilter -i "$RELEASES_FILE" -e '@[*].tag_name' 2>/dev/null |
+		grep -E "^${device}-[0-9]{6}-[0-9]{4}$" | sort -r | head -n1)
+	[ -n "$tag" ] || return 1
+	latest_tag=$tag
+	latest_ts=${tag#"$device"-}
+	idx=0
+	for candidate in $(jsonfilter -i "$RELEASES_FILE" -e '@[*].tag_name' 2>/dev/null); do
+		if [ "$candidate" = "$tag" ]; then
+			latest_idx=$idx
+			break
+		fi
+		idx=$((idx + 1))
+	done
+	[ -n "$latest_idx" ] || return 1
+	html_url=$(jsonfilter -i "$RELEASES_FILE" -e "@[$latest_idx].html_url" 2>/dev/null | head -n1)
+
+	asset=''
+	asset_size=''
+	j=0
+	for name in $(jsonfilter -i "$RELEASES_FILE" -e "@[$latest_idx].assets[*].name" 2>/dev/null); do
+		case "$name" in
+			*-squashfs-sysupgrade.bin)
+				asset=$name
+				asset_size=$(jsonfilter -i "$RELEASES_FILE" -e "@[$latest_idx].assets[$j].size" 2>/dev/null | head -n1)
+				break
+				;;
+		esac
+		j=$((j + 1))
+	done
+}
+
+latest_is_newer() {
+	[ -n "$latest_ts" ] || return 1
+	[ -z "$cur_ts" ] && return 0
+	[ "$latest_ts" = "$cur_ts" ] && return 1
+	top=$(printf '%s\n%s\n' "$cur_ts" "$latest_ts" | sort -r | head -n1)
+	[ "$top" = "$latest_ts" ]
+}
+
+run_check() {
+	prepare || return 1
+	write_state checking '' "$$"
+	device=$(device_id) || { log 'check: no board_name'; write_state failed metadata "$$"; return 1; }
+	model=$(device_model)
+	cur_ts=$(current_ts)
+	cur_desc=$(current_desc)
+	load_config
+
+	log "check: device=$device current=$cur_ts repo=$repo"
+	if ! fetch_releases; then
+		log 'check: failed to fetch releases'
+		write_state failed network "$$"
+		return 1
+	fi
+	if ! select_release; then
+		log "check: no release for $device"
+		write_meta
+		write_state failed no_release "$$"
+		return 1
+	fi
+	write_meta
+	if latest_is_newer; then
+		if [ -z "$asset" ]; then
+			log "check: $latest_tag has no sysupgrade asset"
+			write_state unsupported '' "$$"
+		else
+			log "check: update available $latest_tag ($asset)"
+			write_state available '' "$$"
+		fi
+	else
+		log "check: up to date ($cur_ts >= $latest_ts)"
+		write_state up_to_date '' "$$"
+	fi
+	return 0
+}
+
+extract_checksum() {
+	awk -v a="$asset" '$2 == a { print $1; exit }' "$SUM_FILE" 2>/dev/null
+}
+
+run_upgrade() {
+	requested=${1:-}
+	prepare || return 1
+	device=$(device_id) || { write_state failed metadata "$$"; return 1; }
+	model=$(device_model)
+	cur_ts=$(current_ts)
+	cur_desc=$(current_desc)
+	load_config
+
+	if [ -z "$requested" ] || [ ! -f "$META_FILE" ]; then
+		write_state failed invalid "$$"
+		return 1
+	fi
+	if [ "$(meta_get device)" != "$device" ] || [ "$(meta_get current)" != "$cur_ts" ] || [ "$(meta_get tag)" != "$requested" ]; then
+		log "upgrade: stale request tag=$requested device=$device current=$cur_ts"
+		write_state failed stale "$$"
+		return 1
+	fi
+	write_state downloading '' "$$"
+
+	# Re-read releases so a tag that disappeared or changed cannot be installed.
+	if ! fetch_releases; then
+		write_state failed network "$$"
+		return 1
+	fi
+	if ! select_release || [ "$latest_tag" != "$requested" ]; then
+		write_state failed stale "$$"
+		return 1
+	fi
+	if [ -z "$asset" ]; then
+		write_state failed no_asset "$$"
+		return 1
+	fi
+	write_meta
+
+	log "upgrade: downloading $tag/$asset"
+	if ! curl -fsSL --connect-timeout 8 --max-time 60 \
+		-H "User-Agent: $UA" \
+		"$download_base/$repo/releases/download/$tag/sha256sums.txt" -o "$SUM_FILE"; then
+		log 'upgrade: checksum download failed'
+		write_state failed download "$$"
+		return 1
+	fi
+	expected=$(extract_checksum)
+	if [ "${#expected}" -ne 64 ]; then
+		log "upgrade: checksum missing for $asset"
+		write_state failed checksum "$$"
+		return 1
+	fi
+	rm -f "$IMAGE_FILE"
+	if ! curl -fsSL --connect-timeout 8 --max-time 600 \
+		-H "User-Agent: $UA" \
+		"$download_base/$repo/releases/download/$tag/$asset" -o "$IMAGE_FILE"; then
+		log 'upgrade: firmware download failed'
+		rm -f "$IMAGE_FILE"
+		write_state failed download "$$"
+		return 1
+	fi
+	write_state verifying '' "$$"
+	actual=$(sha256sum "$IMAGE_FILE" 2>/dev/null | awk '{print $1}')
+	if [ "$actual" != "$expected" ]; then
+		log "upgrade: checksum mismatch expected=$expected actual=$actual"
+		rm -f "$IMAGE_FILE"
+		write_state failed checksum "$$"
+		return 1
+	fi
+	if ! sysupgrade -T "$IMAGE_FILE" > "$TEST_LOG" 2>&1; then
+		log 'upgrade: sysupgrade image test failed'
+		write_state failed verify "$$"
+		return 1
+	fi
+	log "upgrade: flashing $asset"
+	write_state flashing '' "$$"
+	if ! sysupgrade "$IMAGE_FILE" >> "$LOG_FILE" 2>&1; then
+		log 'upgrade: sysupgrade returned non-zero'
+		write_state failed flash "$$"
+		return 1
+	fi
+	# Normally the device reboots here and /tmp is cleared.
+	write_state success '' "$$"
+	return 0
+}
+
+start_job() {
+	action=$1
+	arg=${2:-}
+	prepare || { error_reply state; return; }
+	exec 9>"$LOCK_FILE"
+	if ! flock -n 9; then
+		error_reply busy
+		return
+	fi
+	rm -f "$STATE_DIR"/releases.json "$SUM_FILE" "$TEST_LOG"
+	[ "$action" = upgrade ] && rm -f "$IMAGE_FILE"
+	: > "$LOG_FILE"
+	worker="$STATE_DIR/worker.sh"
+	cp "$0" "$worker" && chmod 700 "$worker" || { error_reply state; return; }
+	if command -v setsid >/dev/null 2>&1; then
+		setsid "$worker" worker "$action" "$arg" </dev/null >> "$LOG_FILE" 2>&1 &
+	else
+		( trap '' HUP; "$worker" worker "$action" "$arg" </dev/null >> "$LOG_FILE" 2>&1 & )
+	fi
+	job_pid=$!
+	# Write the initial state here so the UI never sees a stale idle state.
+	case "$action" in
+		check) write_state checking '' "$job_pid" ;;
+		upgrade) write_state downloading '' "$job_pid" ;;
+	esac
+	json_init
+	json_add_boolean started 1
+	json_dump
+}
+
+status_reply() {
+	state=$(state_get)
+	[ -n "$repo" ] || repo=''
+	[ -n "$device" ] || device=''
+	model=$(device_model)
+	cur_ts=$(current_ts)
+	cur_desc=$(current_desc)
+	load_config
+
+	meta_device=$(meta_get device)
+	meta_current=$(meta_get current)
+	case "$state" in
+		available|up_to_date|unsupported)
+			if [ "$meta_device" != "$device" ] || [ "$meta_current" != "$cur_ts" ]; then
+				state=idle
+				err=''
+			fi
+			;;
+	esac
+
+	log_tail=$(tail -n 30 "$LOG_FILE" 2>/dev/null)
+	json_init
+	json_string_or_empty state "$state"
+	json_string_or_empty error "$err"
+	json_string_or_empty device "$device"
+	json_string_or_empty model "$model"
+	json_string_or_empty current "$cur_ts"
+	json_string_or_empty current_desc "$cur_desc"
+	json_string_or_empty repository "$repo"
+	json_string_or_empty latest "$(meta_get latest)"
+	json_string_or_empty tag "$(meta_get tag)"
+	json_string_or_empty asset "$(meta_get asset)"
+	json_string_or_empty size "$(meta_get size)"
+	json_string_or_empty url "$(meta_get url)"
+	json_string_or_empty checked_at "$(meta_get checked_at)"
+	json_string_or_empty log_tail "$(log_tail)"
+	json_dump
+}
+
+case "$1" in
+	list)
+		printf '%s\n' '{"status":{},"check":{},"upgrade":{"tag":""}}'
+		;;
+	call)
+		input=$(cat)
+		prepare || { error_reply state; exit 0; }
+		case "$2" in
+			status) status_reply ;;
+			check) start_job check ;;
+			upgrade)
+				requested=''
+				json_load "$input" 2>/dev/null && json_get_var requested tag
+				case "$requested" in
+					*[!A-Za-z0-9_.-]*|'') error_reply invalid ;;
+					*) start_job upgrade "$requested" ;;
+				esac
+				;;
+			*) error_reply invalid ;;
+		esac
+		;;
+	worker)
+		action=${2:-}
+		arg=${3:-}
+		trap 'rm -f "$0"' EXIT
+		case "$action" in
+			check) run_check ;;
+			upgrade) run_upgrade "$arg" ;;
+		esac
+		;;
+	*) exit 1 ;;
+esac
