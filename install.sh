@@ -8,7 +8,7 @@
 set -e
 
 REPO="cheneylaw/luci-app-zwrt-update"
-TARBALL_URL="${ZWRT_UPDATE_TARBALL_URL:-https://github.com/$REPO/releases/latest/download/luci-app-zwrt-update.tar.gz}"
+TARBALL_URL="${ZWRT_UPDATE_TARBALL_URL:-}"
 TMP_DIR="/tmp/luci-app-zwrt-update-install.$$"
 
 cleanup() {
@@ -23,7 +23,7 @@ trap cleanup EXIT INT TERM
 
 fetch() {
 	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL --connect-timeout 10 "$1" -o "$2"
+		curl -fsSL --connect-timeout 8 --max-time 120 "$1" -o "$2"
 	elif command -v wget >/dev/null 2>&1; then
 		wget -q -T 10 -O "$2" "$1"
 	else
@@ -35,9 +35,31 @@ fetch() {
 mkdir -p "$TMP_DIR"
 TARBALL="$TMP_DIR/luci-app-zwrt-update.tar.gz"
 
-echo "正在从 GitHub 下载 luci-app-zwrt-update 最新 Release..."
-if ! fetch "$TARBALL_URL" "$TARBALL"; then
-	echo "下载失败：$TARBALL_URL" >&2
+echo "正在下载 luci-app-zwrt-update 最新安装包..."
+download_ok=0
+if [ -n "$TARBALL_URL" ]; then
+	echo "使用指定地址：$TARBALL_URL"
+	if fetch "$TARBALL_URL" "$TARBALL"; then
+		download_ok=1
+	fi
+else
+	GITHUB_URL="https://github.com/$REPO/releases/latest/download/luci-app-zwrt-update.tar.gz"
+	FALLBACK_URL="https://raw.githubusercontent.com/$REPO/main/dist/luci-app-zwrt-update.tar.gz"
+	echo "尝试 GitHub Release：$GITHUB_URL"
+	if fetch "$GITHUB_URL" "$TARBALL"; then
+		download_ok=1
+	else
+		rm -f "$TARBALL"
+		echo "GitHub Release 直连失败，改用仓库内置安装包：$FALLBACK_URL"
+		if fetch "$FALLBACK_URL" "$TARBALL"; then
+			download_ok=1
+		fi
+	fi
+fi
+
+if [ "$download_ok" != "1" ]; then
+	echo "下载失败。" >&2
+	[ -n "$TARBALL_URL" ] || echo "已尝试：$GITHUB_URL 和 $FALLBACK_URL" >&2
 	echo "请检查网络，或设置 ZWRT_UPDATE_TARBALL_URL 指定镜像地址后重试。" >&2
 	exit 1
 fi

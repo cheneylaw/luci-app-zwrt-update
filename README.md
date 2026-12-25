@@ -30,6 +30,8 @@ wget -qO- https://raw.githubusercontent.com/cheneylaw/luci-app-zwrt-update/main/
 
 脚本会从本仓库最新 Release 下载安装包，安装/覆盖插件文件并保留已有的 `/etc/config/zwrt_update` 自定义配置，自动重启 rpcd 并清理 LuCI 缓存。安装完成后刷新 LuCI，在「系统 → ZWRT 固件更新」打开页面。
 
+如果当前网络无法直连 GitHub Release 下载地址，脚本会自动回退到仓库内置的同版本安装包（`dist/luci-app-zwrt-update.tar.gz`）。
+
 如需指定镜像地址，可设置环境变量：
 
 ```sh
