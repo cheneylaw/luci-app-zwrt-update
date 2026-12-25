@@ -3,12 +3,12 @@
 		"description": "Check GitHub Releases for ZWRT firmware updates and flash the matching sysupgrade image",
 		"read": {
 			"ubus": {
-				"luci.zwrt_update": [ "status", "check" ]
+				"luci.zwrt_update": [ "status", "config", "check" ]
 			}
 		},
 		"write": {
 			"ubus": {
-				"luci.zwrt_update": [ "upgrade" ]
+				"luci.zwrt_update": [ "upgrade", "save_config" ]
 			}
 		}
 	}

@@ -1,19 +1,44 @@
 # luci-app-zwrt-update
 
-为 `cheneylaw/ZWRT-Build` 固件提供的 LuCI 在线更新插件：读取 GitHub Releases，按当前机型匹配最新固件，校验 `sha256sums.txt` 和 `sysupgrade -T` 后，调用 `sysupgrade` 保留配置刷入。
+为 `cheneylaw/ZWRT-Build` 固件提供的 LuCI 在线更新插件：读取 GitHub Releases，按当前机型匹配最新固件，校验 `sha256sums.txt` 和 `sysupgrade -T` 后，调用 `sysupgrade` 刷入（默认保留配置，可在更新前取消勾选“保留配置更新”）。
 
 ## 功能
 
 - 自动识别当前设备型号和固件时间戳
 - 按 `机型号-YYMMDD-HHMM` 标签匹配当前机型的 Release
 - 只选择 `*-squashfs-sysupgrade.bin`
-- 下载前/刷入前校验 SHA-256，并用 `sysupgrade -T` 检查镜像
-- 默认保留配置；刷入时设备会重启
+- 下载完成后、刷入前校验 SHA-256，并用 `sysupgrade -T` 检查镜像
+- 默认保留配置；刷入前可取消勾选“保留配置更新”，此时以 `sysupgrade -n` 清空配置刷入；刷入时设备会重启
+- 通过 `/lib/upgrade/keep.d/luci-app-zwrt-update` 把插件自身纳入 sysupgrade 保留清单；保留配置更新后插件页面、后台和 ACL 不会丢失
+- 浅色/深色模式下均优化了辅助文字与标签的对比度
+- 支持在 LuCI 页面自定义 GitHub 仓库（`owner/repo`）以及 API/下载地址，默认使用 `cheneylaw/ZWRT-Build`
 - 不自动刷 `initramfs.itb`（仅 U-Boot/原厂工具使用）
+
+## 一键安装 / 更新
+
+在已刷入 ZWRT 固件的光猫上通过 SSH 执行（需要能访问 GitHub）：
+
+```sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/cheneylaw/luci-app-zwrt-update/main/install.sh)"
+```
+
+如果系统只有 `wget`，也可以用：
+
+```sh
+wget -qO- https://raw.githubusercontent.com/cheneylaw/luci-app-zwrt-update/main/install.sh | sh
+```
+
+脚本会从本仓库最新 Release 下载安装包，安装/覆盖插件文件并保留已有的 `/etc/config/zwrt_update` 自定义配置，自动重启 rpcd 并清理 LuCI 缓存。安装完成后刷新 LuCI，在「系统 → ZWRT 固件更新」打开页面。
+
+如需指定镜像地址，可设置环境变量：
+
+```sh
+ZWRT_UPDATE_TARBALL_URL='https://example.com/luci-app-zwrt-update.tar.gz' sh install.sh
+```
 
 ## 安装
 
-### 手动安装到已有固件
+### 从源码手动安装到已有固件
 
 把 `root/` 下的文件复制到光猫根目录，然后重启 rpcd：
 
@@ -31,18 +56,30 @@ rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache
 
 本仓库根目录的 `Makefile` 可以作为一个标准 OpenWrt package 使用。以后把这个仓库加入 `feeds.extra.conf` 或 `package/` 后，在 `plugins.conf` 中加入 `luci-app-zwrt-update` 即可编译进固件。
 
-## 可选配置
+## 自定义更新源
 
-正常情况下不需要创建配置。需要测试镜像或使用 GitHub 镜像时，可以写入 `/etc/config/zwrt_update`：
+可以在「系统 → ZWRT 固件更新 → 更新源设置」里填写自己的 GitHub 仓库（`owner/repo`）以及兼容 GitHub API 的地址；留空则恢复默认值。设置保存在 `/etc/config/zwrt_update`，sysupgrade 保留配置时不会丢失。
+
+也可以直接通过 UCI 修改：
 
 ```sh
-config main 'main'
-	option repository 'cheneylaw/ZWRT-Build'
-	# option api_base 'https://api.github.com'
-	# option download_base 'https://github.com'
+uci set zwrt_update.main=update
+uci set zwrt_update.main.repository='your-name/your-repo'
+uci set zwrt_update.main.api_base='https://api.github.com'
+uci set zwrt_update.main.download_base='https://github.com'
+uci commit zwrt_update
 ```
 
-`api_base` / `download_base` 仅用于测试或反代镜像；默认都是 GitHub 官方地址。
+对应配置文件内容：
+
+```sh
+config update 'main'
+	option repository 'your-name/your-repo'
+	option api_base 'https://api.github.com'
+	option download_base 'https://github.com'
+```
+
+`api_base` / `download_base` 仅用于测试或反代镜像；默认都是 GitHub 官方地址。仓库需按本插件的 Release 命名规则发布 `机型号-YYMMDD-HHMM` 标签和对应的 `*-squashfs-sysupgrade.bin`。
 
 ## 说明
 

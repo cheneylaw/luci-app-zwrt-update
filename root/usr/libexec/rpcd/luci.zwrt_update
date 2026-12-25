@@ -27,16 +27,17 @@ cfg_get() {
 	printf '%s' "$val"
 }
 
+valid_repo() {
+	printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+}
+
 valid_base() {
-	case "$1" in
-		https://*|http://*) return 0 ;;
-		*) return 1 ;;
-	esac
+	printf '%s' "$1" | grep -Eq "^https?://[A-Za-z0-9._~:/?#@!&'()*+,;=%-]+$"
 }
 
 load_config() {
 	repo=$(cfg_get repository)
-	printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || repo=$DEFAULT_REPO
+	valid_repo "$repo" || repo=$DEFAULT_REPO
 	api_base=$(cfg_get api_base)
 	api_base=${api_base%/}
 	valid_base "$api_base" || api_base=$DEFAULT_API
@@ -126,7 +127,7 @@ fetch_releases() {
 	curl -fsSL --connect-timeout 8 --max-time 30 \
 		-H 'Accept: application/vnd.github+json' \
 		-H "User-Agent: $UA" \
-		"$api_base/repos/$repo/releases?per_page=30" -o "$RELEASES_FILE"
+		"$api_base/repos/$repo/releases?per_page=100" -o "$RELEASES_FILE"
 }
 
 select_release() {
@@ -215,6 +216,7 @@ extract_checksum() {
 
 run_upgrade() {
 	requested=${1:-}
+	keep_config=${2:-1}
 	prepare || return 1
 	device=$(device_id) || { write_state failed metadata "$$"; return 1; }
 	model=$(device_model)
@@ -280,16 +282,33 @@ run_upgrade() {
 		return 1
 	fi
 	if ! sysupgrade -T "$IMAGE_FILE" > "$TEST_LOG" 2>&1; then
+		rm -f "$IMAGE_FILE"
 		log 'upgrade: sysupgrade image test failed'
 		write_state failed verify "$$"
 		return 1
 	fi
-	log "upgrade: flashing $asset"
-	write_state flashing '' "$$"
-	if ! sysupgrade "$IMAGE_FILE" >> "$LOG_FILE" 2>&1; then
-		log 'upgrade: sysupgrade returned non-zero'
-		write_state failed flash "$$"
-		return 1
+	case "$keep_config" in
+		0|false|no|off) keep_config=0 ;;
+		*) keep_config=1 ;;
+	esac
+	if [ "$keep_config" = "0" ]; then
+		log "upgrade: flashing $asset without keeping configuration"
+		write_state flashing '' "$$"
+		if ! sysupgrade -n "$IMAGE_FILE" >> "$LOG_FILE" 2>&1; then
+			rm -f "$IMAGE_FILE"
+			log 'upgrade: sysupgrade -n returned non-zero'
+			write_state failed flash "$$"
+			return 1
+		fi
+	else
+		log "upgrade: flashing $asset with configuration kept"
+		write_state flashing '' "$$"
+		if ! sysupgrade "$IMAGE_FILE" >> "$LOG_FILE" 2>&1; then
+			rm -f "$IMAGE_FILE"
+			log 'upgrade: sysupgrade returned non-zero'
+			write_state failed flash "$$"
+			return 1
+		fi
 	fi
 	# Normally the device reboots here and /tmp is cleared.
 	write_state success '' "$$"
@@ -299,30 +318,86 @@ run_upgrade() {
 start_job() {
 	action=$1
 	arg=${2:-}
+	extra=${3:-}
 	prepare || { error_reply state; return; }
 	exec 9>"$LOCK_FILE"
 	if ! flock -n 9; then
 		error_reply busy
 		return
 	fi
-	rm -f "$STATE_DIR"/releases.json "$SUM_FILE" "$TEST_LOG"
-	[ "$action" = upgrade ] && rm -f "$IMAGE_FILE"
+	rm -f "$STATE_DIR"/releases.json "$SUM_FILE" "$TEST_LOG" "$IMAGE_FILE"
 	: > "$LOG_FILE"
 	worker="$STATE_DIR/worker.sh"
 	cp "$0" "$worker" && chmod 700 "$worker" || { error_reply state; return; }
-	if command -v setsid >/dev/null 2>&1; then
-		setsid "$worker" worker "$action" "$arg" </dev/null >> "$LOG_FILE" 2>&1 &
-	else
-		( trap '' HUP; "$worker" worker "$action" "$arg" </dev/null >> "$LOG_FILE" 2>&1 & )
-	fi
-	job_pid=$!
-	# Write the initial state here so the UI never sees a stale idle state.
+	# Publish a busy state before the worker starts so the UI never sees the
+	# previous result while the new job is being launched, and a fast worker
+	# cannot be overwritten by a later parent write.
 	case "$action" in
-		check) write_state checking '' "$job_pid" ;;
-		upgrade) write_state downloading '' "$job_pid" ;;
+		check) write_state checking '' '' ;;
+		upgrade) write_state downloading '' '' ;;
 	esac
+	if command -v setsid >/dev/null 2>&1; then
+		setsid "$worker" worker "$action" "$arg" "$extra" </dev/null >> "$LOG_FILE" 2>&1 &
+	else
+		( trap '' HUP; exec "$worker" worker "$action" "$arg" "$extra" </dev/null >> "$LOG_FILE" 2>&1 ) &
+	fi
 	json_init
 	json_add_boolean started 1
+	json_dump
+}
+
+config_reply() {
+	load_config
+	json_init
+	json_string_or_empty repository "$repo"
+	json_string_or_empty api_base "$api_base"
+	json_string_or_empty download_base "$download_base"
+	json_dump
+}
+
+save_config() {
+	req_repo=''
+	req_api=''
+	req_dl=''
+	json_load "$input" 2>/dev/null || { error_reply invalid; return; }
+	json_get_var req_repo repository
+	json_get_var req_api api_base
+	json_get_var req_dl download_base
+
+	state=$(state_get)
+	case "$state" in
+		checking|downloading|verifying|flashing)
+			error_reply busy
+			return
+			;;
+	esac
+
+	[ -n "$req_repo" ] || req_repo=$DEFAULT_REPO
+	valid_repo "$req_repo" || { error_reply invalid_repository; return; }
+
+	[ -n "$req_api" ] || req_api=$DEFAULT_API
+	while [ "${req_api%/}" != "$req_api" ]; do req_api=${req_api%/}; done
+	valid_base "$req_api" || { error_reply invalid_api_base; return; }
+
+	[ -n "$req_dl" ] || req_dl=$DEFAULT_DOWNLOAD
+	while [ "${req_dl%/}" != "$req_dl" ]; do req_dl=${req_dl%/}; done
+	valid_base "$req_dl" || { error_reply invalid_download_base; return; }
+
+	uci -q get zwrt_update.main >/dev/null 2>&1 || uci -q set zwrt_update.main=update
+	if ! uci -q set "zwrt_update.main.repository=$req_repo" \
+		|| ! uci -q set "zwrt_update.main.api_base=$req_api" \
+		|| ! uci -q set "zwrt_update.main.download_base=$req_dl" \
+		|| ! uci -q commit zwrt_update; then
+		error_reply config
+		return
+	fi
+	rm -f "$STATUS_FILE" "$META_FILE" "$RELEASES_FILE" "$IMAGE_FILE"
+	: > "$LOG_FILE"
+	json_init
+	json_add_boolean saved 1
+	json_string_or_empty repository "$req_repo"
+	json_string_or_empty api_base "$req_api"
+	json_string_or_empty download_base "$req_dl"
 	json_dump
 }
 
@@ -377,20 +452,31 @@ status_reply() {
 
 case "$1" in
 	list)
-		printf '%s\n' '{"status":{},"check":{},"upgrade":{"tag":""}}'
+		printf '%s\n' '{"status":{},"config":{},"save_config":{"repository":"","api_base":"","download_base":""},"check":{},"upgrade":{"tag":"","keep_config":"1"}}'
 		;;
 	call)
 		input=$(cat)
 		prepare || { error_reply state; exit 0; }
 		case "$2" in
 			status) status_reply ;;
+			config) config_reply ;;
+			save_config) save_config ;;
 			check) start_job check ;;
 			upgrade)
 				requested=''
-				json_load "$input" 2>/dev/null && json_get_var requested tag
+				keep_config='1'
+				if json_load "$input" 2>/dev/null; then
+					json_get_var requested tag
+					json_get_var keep_config keep_config || keep_config='1'
+				fi
+				[ -n "$keep_config" ] || keep_config='1'
+				case "$keep_config" in
+					0|false|no|off) keep_config=0 ;;
+					*) keep_config=1 ;;
+				esac
 				case "$requested" in
 					*[!A-Za-z0-9_.-]*|'') error_reply invalid ;;
-					*) start_job upgrade "$requested" ;;
+					*) start_job upgrade "$requested" "$keep_config" ;;
 				esac
 				;;
 			*) error_reply invalid ;;
@@ -399,10 +485,11 @@ case "$1" in
 	worker)
 		action=${2:-}
 		arg=${3:-}
+		extra=${4:-}
 		trap 'rm -f "$0"' EXIT
 		case "$action" in
 			check) run_check ;;
-			upgrade) run_upgrade "$arg" ;;
+			upgrade) run_upgrade "$arg" "$extra" ;;
 		esac
 		;;
 	*) exit 1 ;;
