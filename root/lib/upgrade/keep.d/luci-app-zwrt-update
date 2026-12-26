@@ -1,3 +1,5 @@
+/etc/config/network
+/etc/config/system
 /etc/config/zwrt_update
 /usr/libexec/rpcd/luci.zwrt_update
 /usr/share/luci/menu.d/luci-app-zwrt-update.json

@@ -16,7 +16,7 @@ TEST_LOG=$STATE_DIR/sysupgrade-test.log
 DEFAULT_REPO=cheneylaw/ZWRT-Build
 DEFAULT_API=https://api.github.com
 DEFAULT_DOWNLOAD=https://github.com
-UA="luci-app-zwrt-update/0.1.0"
+UA="luci-app-zwrt-update/0.2.1"
 
 prepare() {
 	mkdir -p "$STATE_DIR" || return 1
@@ -301,7 +301,23 @@ run_upgrade() {
 			return 1
 		fi
 	else
-		log "upgrade: flashing $asset with configuration kept"
+		# 保留配置升级时，防止固件首启脚本 99-zte-onu-network 因缺少
+		# zte_onu_net_init 标记把用户 LAN IP 重置为 192.168.1.1。
+		lan_ip=$(uci -q get network.lan.ipaddr 2>/dev/null | head -n1)
+		if [ -n "$lan_ip" ]; then
+			if [ "$(uci -q get system.@system[0].zte_onu_net_init 2>/dev/null)" != "1" ]; then
+				if uci -q set system.@system[0].zte_onu_net_init='1' \
+					&& uci -q commit system \
+					&& [ "$(uci -q get system.@system[0].zte_onu_net_init 2>/dev/null)" = "1" ]; then
+					log "upgrade: marked zte_onu_net_init=1 to preserve lan ip $lan_ip"
+				else
+					log 'upgrade: failed to set zte_onu_net_init marker; aborting to avoid LAN IP reset'
+					write_state failed config "$$"
+					return 1
+				fi
+			fi
+		fi
+		log "upgrade: flashing $asset with configuration kept (lan_ip=${lan_ip:-unknown})"
 		write_state flashing '' "$$"
 		if ! sysupgrade "$IMAGE_FILE" >> "$LOG_FILE" 2>&1; then
 			rm -f "$IMAGE_FILE"
