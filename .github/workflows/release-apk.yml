@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq fakeroot zstd file
+          sudo apt-get install -y -qq zstd file
 
       - name: Download OpenWrt SDK
         run: |
@@ -157,7 +157,8 @@ jobs:
           EOF
           chmod 0755 "$adir/pre-deinstall"
 
-          fakeroot "$SDK_DIR/staging_dir/host/bin/apk" mkpkg \
+          sudo chown -R 0:0 "$idir" "$adir"
+          sudo "$SDK_DIR/staging_dir/host/bin/apk" mkpkg \
             --info "name:luci-app-zwrt-update" \
             --info "version:${version}" \
             --info "description:LuCI page that checks the ZWRT-Build GitHub Releases for the current device, verifies the matching sysupgrade image, and flashes it with an option to keep or reset configuration." \
@@ -171,6 +172,7 @@ jobs:
             --script "pre-deinstall:$adir/pre-deinstall" \
             --files "$idir" \
             --output "$out/luci-app-zwrt-update-${version}.apk"
+          sudo chown "$(id -u):$(id -g)" "$out/luci-app-zwrt-update-${version}.apk"
 
       - name: Collect APK
         run: |
