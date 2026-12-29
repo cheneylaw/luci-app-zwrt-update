@@ -1,0 +1,124 @@
+name: Build APK
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the APK to (e.g. v0.2.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build and upload APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Resolve release tag
+        id: meta
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.release.tag_name || inputs.tag }}"
+          [ -n "$tag" ] || { echo "::error::Missing release tag"; exit 1; }
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Validate version against release tag
+        run: |
+          set -euo pipefail
+          ver=$(awk -F':=' '/^PKG_VERSION[[:space:]]*:=/{gsub(/[[:space:]\r]/,"",$2); print $2; exit}' Makefile)
+          rel=$(awk -F':=' '/^PKG_RELEASE[[:space:]]*:=/{gsub(/[[:space:]\r]/,"",$2); print $2; exit}' Makefile)
+          [ -n "$ver" ] && [ -n "$rel" ] || { echo "::error::Cannot parse PKG_VERSION/PKG_RELEASE from Makefile"; exit 1; }
+          if [ "$TAG" != "v$ver" ] && [ "$TAG" != "v$ver-r$rel" ]; then
+            echo "::error::Release tag '$TAG' does not match Makefile version '${ver}' (expected v${ver})"
+            exit 1
+          fi
+          echo "PKG_VERSION=$ver" >> "$GITHUB_ENV"
+          echo "PKG_RELEASE=$rel" >> "$GITHUB_ENV"
+          echo "Building luci-app-zwrt-update ${ver}-r${rel} for ${TAG}"
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zstd file
+
+      - name: Download ImmortalWrt SDK
+        run: |
+          set -euo pipefail
+          base="https://downloads.immortalwrt.org/snapshots/targets/mediatek/filogic/"
+          sdk_file=$(curl -fsSL --retry 3 --connect-timeout 15 "$base" |
+            grep -oE 'immortalwrt-sdk-mediatek-filogic_[^"]*Linux-x86_64\.tar\.zst' |
+            head -n1)
+          [ -n "$sdk_file" ] || { echo "::error::Cannot find ImmortalWrt SDK in $base"; exit 1; }
+          echo "Downloading $sdk_file"
+          curl -fL --retry 5 --retry-delay 10 --connect-timeout 20 \
+            -o "$RUNNER_TEMP/sdk.tar.zst" "$base$sdk_file"
+          ls -lh "$RUNNER_TEMP/sdk.tar.zst"
+          mkdir -p "$RUNNER_TEMP/sdk"
+          tar --zstd -xf "$RUNNER_TEMP/sdk.tar.zst" -C "$RUNNER_TEMP/sdk"
+          sdk_dir=$(find "$RUNNER_TEMP/sdk" -maxdepth 3 -name rules.mk -printf '%h\n' | head -n1)
+          [ -n "$sdk_dir" ] || { echo "::error::Cannot locate extracted SDK directory"; exit 1; }
+          echo "SDK_DIR=$sdk_dir" >> "$GITHUB_ENV"
+          echo "SDK_DIR=$sdk_dir"
+
+      - name: Build luci-app-zwrt-update APK
+        run: |
+          set -euo pipefail
+          cd "$SDK_DIR"
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+          mkdir -p package/luci-app-zwrt-update
+          cp -a "$GITHUB_WORKSPACE/Makefile" "$GITHUB_WORKSPACE/root" package/luci-app-zwrt-update/
+
+          echo 'CONFIG_PACKAGE_luci-app-zwrt-update=y' >> .config
+          make defconfig
+          grep -q '^CONFIG_PACKAGE_luci-app-zwrt-update=y' .config \
+            || { echo "::error::luci-app-zwrt-update was not enabled in SDK config"; exit 1; }
+
+          make -j"$(nproc)" package/luci-app-zwrt-update/compile V=s
+
+      - name: Collect APK
+        run: |
+          set -euo pipefail
+          apk=$(find "$SDK_DIR/bin/packages" -name 'luci-app-zwrt-update-*.apk' | head -n1)
+          [ -n "$apk" ] || {
+            echo "::error::No luci-app-zwrt-update APK produced"
+            find "$SDK_DIR/bin" -type f | head -50 || true
+            exit 1
+          }
+          echo "Found APK: $apk"
+          ls -lh "$apk"
+          file "$apk"
+
+          out="$RUNNER_TEMP/apk-assets"
+          mkdir -p "$out"
+          versioned="luci-app-zwrt-update-${PKG_VERSION}-r${PKG_RELEASE}.apk"
+          cp "$apk" "$out/$versioned"
+          cp "$apk" "$out/luci-app-zwrt-update.apk"
+          ls -lh "$out"
+          sha256sum "$out"/*.apk
+
+      - name: Upload APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" \
+            "$RUNNER_TEMP/apk-assets/luci-app-zwrt-update-${PKG_VERSION}-r${PKG_RELEASE}.apk" \
+            "$RUNNER_TEMP/apk-assets/luci-app-zwrt-update.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber

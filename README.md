@@ -39,6 +39,23 @@ wget -qO- https://raw.githubusercontent.com/cheneylaw/luci-app-zwrt-update/main/
 ZWRT_UPDATE_TARBALL_URL='https://example.com/luci-app-zwrt-update.tar.gz' sh install.sh
 ```
 
+## APK 安装 / 更新
+
+Release 页面同时提供 OpenWrt 25.12（apk）包，GitHub Actions 会在发布 Release 时自动构建并上传：
+
+- `luci-app-zwrt-update-<version>-r1.apk`：版本化安装包
+- `luci-app-zwrt-update.apk`：稳定文件名安装包
+
+适用于使用 `apk` 包管理器的 ZWRT / ImmortalWrt 25.12 固件（包本身为全架构 LuCI 包）。在光猫上执行：
+
+```sh
+wget -O /tmp/luci-app-zwrt-update.apk \
+  https://github.com/cheneylaw/luci-app-zwrt-update/releases/latest/download/luci-app-zwrt-update.apk
+apk add --allow-untrusted /tmp/luci-app-zwrt-update.apk
+```
+
+APK 安装/升级会保留已有的 `/etc/config/zwrt_update` 配置，安装后会自动清理 LuCI 缓存并重载 rpcd。安装完成后刷新 LuCI，在「系统 → ZWRT 固件更新」打开页面。
+
 ## 安装
 
 ### 从源码手动安装到已有固件

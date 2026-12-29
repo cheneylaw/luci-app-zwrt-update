@@ -26,6 +26,16 @@ define Package/luci-app-zwrt-update/conffiles
 /etc/config/zwrt_update
 endef
 
+define Package/luci-app-zwrt-update/postinst
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] || {
+	rm -f /tmp/luci-indexcache.*
+	rm -rf /tmp/luci-modulecache
+	/etc/init.d/rpcd reload 2>/dev/null
+	exit 0
+}
+endef
+
 define Build/Compile
 endef
 
