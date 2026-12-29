@@ -82,14 +82,11 @@ jobs:
       - name: Validate APK tooling
         run: |
           set -euo pipefail
-          export LD_LIBRARY_PATH="$SDK_DIR/staging_dir/host/lib:${LD_LIBRARY_PATH:-}"
           "$SDK_DIR/staging_dir/host/bin/apk" --version
 
       - name: Build luci-app-zwrt-update APK
         run: |
           set -euo pipefail
-          export PATH="$SDK_DIR/staging_dir/host/bin:$PATH"
-          export LD_LIBRARY_PATH="$SDK_DIR/staging_dir/host/lib:${LD_LIBRARY_PATH:-}"
 
           version="${PKG_VERSION}-r${PKG_RELEASE}"
           idir="$RUNNER_TEMP/apk-root"
@@ -178,7 +175,6 @@ jobs:
       - name: Collect APK
         run: |
           set -euo pipefail
-          export LD_LIBRARY_PATH="$SDK_DIR/staging_dir/host/lib:${LD_LIBRARY_PATH:-}"
           out="$RUNNER_TEMP/apk-assets"
           apk="$out/luci-app-zwrt-update-${PKG_VERSION}-r${PKG_RELEASE}.apk"
           [ -s "$apk" ] || { echo "::error::No luci-app-zwrt-update APK produced"; exit 1; }
