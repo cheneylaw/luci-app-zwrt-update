@@ -55,17 +55,24 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq zstd file
 
-      - name: Download ImmortalWrt SDK
+      - name: Download OpenWrt SDK
         run: |
           set -euo pipefail
-          base="https://downloads.immortalwrt.org/snapshots/targets/mediatek/filogic/"
+          base="https://downloads.openwrt.org/releases/25.12.0/targets/mediatek/filogic/"
           sdk_file=$(curl -fsSL --retry 3 --connect-timeout 15 "$base" |
-            grep -oE 'immortalwrt-sdk-mediatek-filogic_[^"]*Linux-x86_64\.tar\.zst' |
+            grep -oE 'openwrt-sdk-25\.12\.0-mediatek-filogic_[^"]*Linux-x86_64\.tar\.zst' |
             head -n1)
-          [ -n "$sdk_file" ] || { echo "::error::Cannot find ImmortalWrt SDK in $base"; exit 1; }
+          [ -n "$sdk_file" ] || { echo "::error::Cannot find OpenWrt 25.12.0 SDK in $base"; exit 1; }
           echo "Downloading $sdk_file"
           curl -fL --retry 5 --retry-delay 10 --connect-timeout 20 \
             -o "$RUNNER_TEMP/sdk.tar.zst" "$base$sdk_file"
+          expected=$(curl -fsSL --retry 3 --connect-timeout 15 "$base/sha256sums" |
+            awk -v f="$sdk_file" '$2==f {print $1}')
+          if [ -n "$expected" ]; then
+            echo "$expected  $RUNNER_TEMP/sdk.tar.zst" | sha256sum -c -
+          else
+            echo "::warning::No sha256 entry found for $sdk_file"
+          fi
           ls -lh "$RUNNER_TEMP/sdk.tar.zst"
           mkdir -p "$RUNNER_TEMP/sdk"
           tar --zstd -xf "$RUNNER_TEMP/sdk.tar.zst" -C "$RUNNER_TEMP/sdk"
