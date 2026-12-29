@@ -126,21 +126,21 @@ jobs:
 
           # Generate the standard OpenWrt package scripts.
           cat > "$adir/post-install" <<'EOF'
-#!/bin/sh
-[ "${IPKG_NO_SCRIPT}" = "1" ] && exit 0
-[ -s "${IPKG_INSTROOT}/lib/functions.sh" ] || exit 0
-. ${IPKG_INSTROOT}/lib/functions.sh
-export root="${IPKG_INSTROOT}"
-export pkgname="luci-app-zwrt-update"
-add_group_and_user
-default_postinst
-[ -n "${IPKG_INSTROOT}" ] || {
-	rm -f /tmp/luci-indexcache.*
-	rm -rf /tmp/luci-modulecache
-	/etc/init.d/rpcd reload 2>/dev/null
-	exit 0
-}
-EOF
+          #!/bin/sh
+          [ "${IPKG_NO_SCRIPT}" = "1" ] && exit 0
+          [ -s "${IPKG_INSTROOT}/lib/functions.sh" ] || exit 0
+          . ${IPKG_INSTROOT}/lib/functions.sh
+          export root="${IPKG_INSTROOT}"
+          export pkgname="luci-app-zwrt-update"
+          add_group_and_user
+          default_postinst
+          [ -n "${IPKG_INSTROOT}" ] || {
+          	rm -f /tmp/luci-indexcache.*
+          	rm -rf /tmp/luci-modulecache
+          	/etc/init.d/rpcd reload 2>/dev/null
+          	exit 0
+          }
+          EOF
           chmod 0755 "$adir/post-install"
 
           {
@@ -151,13 +151,13 @@ EOF
           chmod 0755 "$adir/post-upgrade"
 
           cat > "$adir/pre-deinstall" <<'EOF'
-#!/bin/sh
-[ -s "${IPKG_INSTROOT}/lib/functions.sh" ] || exit 0
-. ${IPKG_INSTROOT}/lib/functions.sh
-export root="${IPKG_INSTROOT}"
-export pkgname="luci-app-zwrt-update"
-default_prerm
-EOF
+          #!/bin/sh
+          [ -s "${IPKG_INSTROOT}/lib/functions.sh" ] || exit 0
+          . ${IPKG_INSTROOT}/lib/functions.sh
+          export root="${IPKG_INSTROOT}"
+          export pkgname="luci-app-zwrt-update"
+          default_prerm
+          EOF
           chmod 0755 "$adir/pre-deinstall"
 
           fakeroot "$SDK_DIR/staging_dir/host/bin/apk" mkpkg \
