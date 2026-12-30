@@ -6,3 +6,4 @@
 /usr/share/rpcd/acl.d/luci-app-zwrt-update.json
 /www/luci-static/resources/view/system/zwrt-update.js
 /lib/upgrade/keep.d/luci-app-zwrt-update
+/etc/zwrt-update

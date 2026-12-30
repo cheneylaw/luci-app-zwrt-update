@@ -5,9 +5,12 @@
 . /usr/share/libubox/jshn.sh
 
 STATE_DIR=/tmp/zwrt-update
+LOG_DIR=/etc/zwrt-update
 STATUS_FILE=$STATE_DIR/status.json
 META_FILE=$STATE_DIR/meta.json
-LOG_FILE=$STATE_DIR/update.log
+LOG_FILE=$LOG_DIR/update.log
+LAST_UPGRADE_LOG=$LOG_DIR/last-upgrade.log
+SYSLOG_LOG=$LOG_DIR/update-syslog.log
 LOCK_FILE=$STATE_DIR/lock
 IMAGE_FILE=$STATE_DIR/firmware.bin
 RELEASES_FILE=$STATE_DIR/releases.json
@@ -16,10 +19,17 @@ TEST_LOG=$STATE_DIR/sysupgrade-test.log
 DEFAULT_REPO=cheneylaw/ZWRT-Build
 DEFAULT_API=https://api.github.com
 DEFAULT_DOWNLOAD=https://github.com
-UA="luci-app-zwrt-update/0.2.2"
+UA="luci-app-zwrt-update/0.2.3"
 
 prepare() {
 	mkdir -p "$STATE_DIR" || return 1
+	mkdir -p "$LOG_DIR" || return 1
+}
+
+archive_upgrade_log() {
+	[ -f "$LOG_FILE" ] || return 0
+	grep -q ' upgrade: ' "$LOG_FILE" 2>/dev/null || return 0
+	cp -f "$LOG_FILE" "$LAST_UPGRADE_LOG" 2>/dev/null || true
 }
 
 cfg_get() {
@@ -214,7 +224,19 @@ extract_checksum() {
 	awk -v a="$asset" '$2 == a { print $1; exit }' "$SUM_FILE" 2>/dev/null
 }
 
+start_syslog_capture() {
+	command -v logread >/dev/null 2>&1 || return 0
+	: > "$SYSLOG_LOG" 2>/dev/null || return 0
+	logread >> "$SYSLOG_LOG" 2>&1 || true
+	if command -v setsid >/dev/null 2>&1; then
+		setsid logread -f >> "$SYSLOG_LOG" 2>&1 </dev/null &
+	else
+		( trap '' HUP; logread -f >> "$SYSLOG_LOG" 2>&1 ) &
+	fi
+}
+
 run_sysupgrade() {
+	start_syslog_capture
 	if sysupgrade "$@" "$IMAGE_FILE" >> "$LOG_FILE" 2>&1; then
 		return 0
 	fi
@@ -357,6 +379,7 @@ start_job() {
 		return
 	fi
 	rm -f "$STATE_DIR"/releases.json "$SUM_FILE" "$TEST_LOG" "$IMAGE_FILE"
+	archive_upgrade_log
 	: > "$LOG_FILE"
 	worker="$STATE_DIR/worker.sh"
 	cp "$0" "$worker" && chmod 700 "$worker" || { error_reply state; return; }
@@ -387,6 +410,7 @@ config_reply() {
 }
 
 save_config() {
+	prepare || { error_reply state; return; }
 	req_repo=''
 	req_api=''
 	req_dl=''
@@ -423,6 +447,7 @@ save_config() {
 		return
 	fi
 	rm -f "$STATUS_FILE" "$META_FILE" "$RELEASES_FILE" "$IMAGE_FILE"
+	archive_upgrade_log
 	: > "$LOG_FILE"
 	json_init
 	json_add_boolean saved 1

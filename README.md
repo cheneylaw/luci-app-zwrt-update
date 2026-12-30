@@ -9,6 +9,8 @@
 - 只选择 `*-squashfs-sysupgrade.bin`
 - 下载完成后、刷入前校验 SHA-256，并用 `sysupgrade -T` 检查镜像
 - 默认保留配置；刷入前可取消勾选“保留配置更新”，此时以 `sysupgrade -n` 清空配置刷入；刷入时设备会重启
+- 兼容新版 OpenWrt / ZWRT 的 `sysupgrade` 交接机制：`procd` 被 `/sbin/upgraded` 替换后即使命令返回非零，也不会误判失败或删除待刷写镜像
+- 升级日志持久化到 `/etc/zwrt-update/update.log`，重启后仍可查看；最近一次升级日志会备份到 `/etc/zwrt-update/last-upgrade.log`，系统日志同步保存到 `/etc/zwrt-update/update-syslog.log`
 - 保留配置升级前会自动确保 `system.@system[0].zte_onu_net_init=1` 已写入，避免新固件首启脚本 `99-zte-onu-network` 把自定义 LAN IP 重置为 `192.168.1.1`；若标记写入失败会中止刷入并报错
 - 通过 `/lib/upgrade/keep.d/luci-app-zwrt-update` 把插件自身以及 `/etc/config/network`、`/etc/config/system` 纳入 sysupgrade 保留清单；保留配置更新后插件页面、后台、ACL 和网络配置不会丢失
 - 浅色/深色模式下均优化了辅助文字与标签的对比度
