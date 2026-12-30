@@ -15,11 +15,26 @@ LOCK_FILE=$STATE_DIR/lock
 IMAGE_FILE=$STATE_DIR/firmware.bin
 RELEASES_FILE=$STATE_DIR/releases.json
 SUM_FILE=$STATE_DIR/sha256sums.txt
+PROGRESS_FILE=$STATE_DIR/progress.json
+CURL_RC_FILE=$STATE_DIR/curl.rc
 TEST_LOG=$STATE_DIR/sysupgrade-test.log
 DEFAULT_REPO=cheneylaw/ZWRT-Build
+DEFAULT_MIRRORS='1|https://ghproxy.net/https://github.com
+1|https://gh-proxy.com/https://github.com'
+dl_phase=downloading
+dl_channel=direct
+dl_channel_index=0
+dl_channel_name='GitHub 直连'
+dl_channel_host=''
+dl_attempt=1
+dl_max_attempts=1
+dl_retry_number=0
+dl_retry_count=0
+dl_retry_in=0
+dl_direct_failed=0
 DEFAULT_API=https://api.github.com
 DEFAULT_DOWNLOAD=https://github.com
-UA="luci-app-zwrt-update/0.2.3"
+UA="luci-app-zwrt-update/0.2.4"
 
 prepare() {
 	mkdir -p "$STATE_DIR" || return 1
@@ -45,6 +60,50 @@ valid_base() {
 	printf '%s' "$1" | grep -Eq "^https?://[A-Za-z0-9._~:/?#@!&'()*+,;=%-]+$"
 }
 
+url_host() {
+	printf '%s' "$1" | sed -e 's#^[A-Za-z][A-Za-z0-9+.-]*://##' -e 's#/.*$##'
+}
+
+normalize_mirror_lines() {
+	while IFS= read -r entry; do
+		[ -n "$entry" ] || continue
+		case "$entry" in
+			*'|'*) m_enabled=${entry%%|*}; m_url=${entry#*|} ;;
+			*) m_enabled=1; m_url=$entry ;;
+		esac
+		case "$m_enabled" in 0|1) ;; *) m_enabled=1 ;; esac
+		while [ "${m_url%/}" != "$m_url" ]; do m_url=${m_url%/}; done
+		valid_base "$m_url" || continue
+		printf '%s|%s\n' "$m_enabled" "$m_url"
+	done
+}
+
+load_mirror_entries() {
+	mirror_entries_norm=''
+	mirrors_custom=$(cfg_get mirrors_custom)
+	if [ "$mirrors_custom" = "1" ]; then
+		raw_list=$(uci -q get zwrt_update.main.mirror 2>/dev/null | tr ' ' '\n')
+		if [ -n "$raw_list" ]; then
+			mirror_entries_norm=$(printf '%s\n' "$raw_list" | normalize_mirror_lines)
+		fi
+	else
+		mirror_entries_norm=$DEFAULT_MIRRORS
+	fi
+}
+
+enabled_mirrors() {
+	printf '%s\n' "$mirror_entries_norm" | while IFS= read -r entry; do
+		[ -n "$entry" ] || continue
+		case "$entry" in
+			*'|'*) m_enabled=${entry%%|*}; m_url=${entry#*|} ;;
+			*) m_enabled=1; m_url=$entry ;;
+		esac
+		[ "$m_enabled" = "1" ] || continue
+		[ -n "$m_url" ] || continue
+		printf '%s\n' "$m_url"
+	done
+}
+
 load_config() {
 	repo=$(cfg_get repository)
 	valid_repo "$repo" || repo=$DEFAULT_REPO
@@ -54,6 +113,20 @@ load_config() {
 	download_base=$(cfg_get download_base)
 	download_base=${download_base%/}
 	valid_base "$download_base" || download_base=$DEFAULT_DOWNLOAD
+
+	auto_retry=$(cfg_get auto_retry)
+	case "$auto_retry" in 0|false|off|no) auto_retry=0 ;; *) auto_retry=1 ;; esac
+	retry_count=$(cfg_get retry_count)
+	case "$retry_count" in ''|*[!0-9]*) retry_count=3 ;; esac
+	[ "$retry_count" -ge 1 ] 2>/dev/null || retry_count=3
+	[ "$retry_count" -le 5 ] || retry_count=5
+	connect_timeout=$(cfg_get connect_timeout)
+	case "$connect_timeout" in ''|*[!0-9]*) connect_timeout=15 ;; esac
+	[ "$connect_timeout" -ge 5 ] 2>/dev/null || connect_timeout=15
+	[ "$connect_timeout" -le 120 ] || connect_timeout=120
+	checksum_mode=$(cfg_get checksum_mode)
+	case "$checksum_mode" in follow) ;; *) checksum_mode=official ;; esac
+	load_mirror_entries
 }
 
 device_id() {
@@ -134,7 +207,7 @@ write_meta() {
 }
 
 fetch_releases() {
-	curl -fsSL --connect-timeout 8 --max-time 30 \
+	curl -fsSL --connect-timeout "$connect_timeout" --max-time 30 \
 		-H 'Accept: application/vnd.github+json' \
 		-H "User-Agent: $UA" \
 		"$api_base/repos/$repo/releases?per_page=100" -o "$RELEASES_FILE"
@@ -162,12 +235,14 @@ select_release() {
 
 	asset=''
 	asset_size=''
+	asset_digest=''
 	j=0
 	for name in $(jsonfilter -i "$RELEASES_FILE" -e "@[$latest_idx].assets[*].name" 2>/dev/null); do
 		case "$name" in
 			*-squashfs-sysupgrade.bin)
 				asset=$name
 				asset_size=$(jsonfilter -i "$RELEASES_FILE" -e "@[$latest_idx].assets[$j].size" 2>/dev/null | head -n1)
+				asset_digest=$(jsonfilter -i "$RELEASES_FILE" -e "@[$latest_idx].assets[$j].digest" 2>/dev/null | head -n1)
 				break
 				;;
 		esac
@@ -224,6 +299,202 @@ extract_checksum() {
 	awk -v a="$asset" '$2 == a { print $1; exit }' "$SUM_FILE" 2>/dev/null
 }
 
+write_progress() {
+	w_percent=${1:-0}
+	w_downloaded=${2:-0}
+	w_total=${3:-0}
+	w_speed=${4:-0}
+	w_eta=${5:-0}
+	prepare || return 0
+	json_init
+	json_add_int percent "$w_percent"
+	json_add_int downloaded "$w_downloaded"
+	json_add_int total "$w_total"
+	json_add_int speed "$w_speed"
+	json_add_int eta "$w_eta"
+	json_string_or_empty phase "${dl_phase:-downloading}"
+	json_string_or_empty channel "${dl_channel:-direct}"
+	json_add_int channel_index "${dl_channel_index:-0}"
+	json_string_or_empty channel_name "${dl_channel_name:-GitHub 直连}"
+	json_string_or_empty channel_host "${dl_channel_host:-}"
+	json_add_int attempt "${dl_attempt:-1}"
+	json_add_int max_attempts "${dl_max_attempts:-1}"
+	json_add_int retry_number "${dl_retry_number:-0}"
+	json_add_int retry_count "${dl_retry_count:-0}"
+	json_add_int retry_in "${dl_retry_in:-0}"
+	json_add_int direct_failed "${dl_direct_failed:-0}"
+	json_dump > "$PROGRESS_FILE.tmp" && mv "$PROGRESS_FILE.tmp" "$PROGRESS_FILE"
+}
+
+download_attempt() {
+	dl_url=$1
+	rm -f "$IMAGE_FILE" "$CURL_RC_FILE"
+	dl_total=${asset_size:-0}
+	case "$dl_total" in ''|*[!0-9]*) dl_total=0;; esac
+	if [ "$dl_total" -le 0 ]; then
+		dl_total=$(meta_get size)
+		case "$dl_total" in ''|*[!0-9]*) dl_total=0;; esac
+	fi
+	dl_retry_in=0
+	write_progress 0 0 "$dl_total" 0 0
+	(
+		curl -fsSL --connect-timeout "$connect_timeout" --max-time 600 \
+			-H "User-Agent: $UA" \
+			"$dl_url" -o "$IMAGE_FILE"
+		echo $? > "$CURL_RC_FILE"
+	) &
+	dl_pid=$!
+	dl_last_bytes=0
+	dl_last_ts=$(date +%s)
+	while [ ! -f "$CURL_RC_FILE" ]; do
+		sleep 1
+		if [ -f "$IMAGE_FILE" ]; then
+			dl_bytes=$(wc -c < "$IMAGE_FILE" 2>/dev/null | tr -d ' ')
+		else
+			dl_bytes=0
+		fi
+		case "$dl_bytes" in ''|*[!0-9]*) dl_bytes=0;; esac
+		dl_now=$(date +%s)
+		dl_dt=$((dl_now - dl_last_ts))
+		if [ "$dl_dt" -gt 0 ]; then
+			dl_delta=$((dl_bytes - dl_last_bytes))
+			[ "$dl_delta" -ge 0 ] || dl_delta=0
+			dl_speed=$((dl_delta / dl_dt))
+			dl_last_bytes=$dl_bytes
+			dl_last_ts=$dl_now
+		else
+			dl_speed=0
+		fi
+		if [ "$dl_total" -gt 0 ]; then
+			dl_percent=$((dl_bytes * 100 / dl_total))
+			[ "$dl_percent" -gt 100 ] && dl_percent=100
+			dl_remaining=$((dl_total - dl_bytes))
+			[ "$dl_remaining" -lt 0 ] && dl_remaining=0
+			if [ "$dl_speed" -gt 0 ]; then
+				dl_eta=$((dl_remaining / dl_speed))
+			else
+				dl_eta=0
+			fi
+		else
+			dl_percent=0
+			dl_eta=0
+		fi
+		write_progress "$dl_percent" "$dl_bytes" "$dl_total" "$dl_speed" "$dl_eta"
+	done
+	wait "$dl_pid" 2>/dev/null || true
+	dl_rc=$(cat "$CURL_RC_FILE" 2>/dev/null | head -n1)
+	rm -f "$CURL_RC_FILE"
+	case "$dl_rc" in ''|*[!0-9]*) dl_rc=1;; esac
+	if [ "$dl_rc" -ne 0 ]; then
+		rm -f "$IMAGE_FILE"
+		return 1
+	fi
+	if [ -f "$IMAGE_FILE" ]; then
+		dl_bytes=$(wc -c < "$IMAGE_FILE" 2>/dev/null | tr -d ' ')
+	else
+		dl_bytes=0
+	fi
+	case "$dl_bytes" in ''|*[!0-9]*) dl_bytes=0;; esac
+	if [ "$dl_bytes" -le 0 ]; then
+		rm -f "$IMAGE_FILE"
+		return 1
+	fi
+	[ "$dl_total" -gt 0 ] || dl_total=$dl_bytes
+	write_progress 100 "$dl_bytes" "$dl_total" 0 0
+	return 0
+}
+
+retry_delay_seconds() {
+	case "$1" in
+		1) printf '2' ;;
+		2) printf '5' ;;
+		3) printf '10' ;;
+		*) printf '15' ;;
+	esac
+}
+
+wait_retry() {
+	w_seconds=$1
+	dl_phase=retry_wait
+	while [ "$w_seconds" -gt 0 ]; do
+		dl_retry_in=$w_seconds
+		write_progress 0 0 "$dl_total" 0 0
+		sleep 1
+		w_seconds=$((w_seconds - 1))
+	done
+	dl_retry_in=0
+	dl_phase=downloading
+}
+
+download_firmware() {
+	rm -f "$IMAGE_FILE" "$PROGRESS_FILE" "$CURL_RC_FILE" "$STATE_DIR/mirrors.enabled"
+	load_config
+	dl_direct_failed=0
+	dl_phase=downloading
+	dl_channel=direct
+	dl_channel_index=0
+	dl_channel_name='GitHub 直连'
+	dl_channel_host=$(url_host "$download_base")
+	dl_retry_count=$retry_count
+	dl_attempt=1
+	if [ "$auto_retry" = "1" ]; then
+		dl_max_attempts=$((retry_count + 1))
+	else
+		dl_max_attempts=1
+	fi
+	dl_retry_number=0
+	dl_retry_in=0
+	dl_url="$download_base/$repo/releases/download/$tag/$asset"
+	while [ "$dl_attempt" -le "$dl_max_attempts" ]; do
+		log "upgrade: download attempt $dl_attempt/$dl_max_attempts via GitHub direct ($(url_host "$download_base"))"
+		if download_attempt "$dl_url"; then
+			dl_phase=done
+			write_progress 100 "$dl_total" "$dl_total" 0 0
+			return 0
+		fi
+		rm -f "$IMAGE_FILE"
+		if [ "$dl_attempt" -lt "$dl_max_attempts" ]; then
+			dl_retry_number=$dl_attempt
+			w_secs=$(retry_delay_seconds "$dl_attempt")
+			log "upgrade: retry $dl_retry_number/$retry_count in ${w_secs}s"
+			wait_retry "$w_secs"
+			dl_attempt=$((dl_attempt + 1))
+			dl_retry_number=$((dl_attempt - 1))
+			continue
+		fi
+		break
+	done
+	if [ "$auto_retry" = "1" ]; then
+		enabled_mirrors > "$STATE_DIR/mirrors.enabled"
+		mirror_idx=0
+		while IFS= read -r mirror_url; do
+			[ -n "$mirror_url" ] || continue
+			mirror_idx=$((mirror_idx + 1))
+			dl_direct_failed=1
+			dl_phase=downloading
+			dl_channel=mirror
+			dl_channel_index=$mirror_idx
+			dl_channel_name="加速镜像 $mirror_idx"
+			dl_channel_host=$(url_host "$mirror_url")
+			dl_attempt=1
+			dl_max_attempts=1
+			dl_retry_number=0
+			dl_retry_in=0
+			log "upgrade: fallback to mirror $mirror_idx ($dl_channel_host)"
+			if download_attempt "$mirror_url/$repo/releases/download/$tag/$asset"; then
+				dl_phase=done
+				write_progress 100 "$dl_total" "$dl_total" 0 0
+				rm -f "$STATE_DIR/mirrors.enabled"
+				return 0
+			fi
+			rm -f "$IMAGE_FILE"
+		done < "$STATE_DIR/mirrors.enabled"
+		rm -f "$STATE_DIR/mirrors.enabled"
+	fi
+	rm -f "$IMAGE_FILE" "$PROGRESS_FILE"
+	return 1
+}
+
 start_syslog_capture() {
 	command -v logread >/dev/null 2>&1 || return 0
 	: > "$SYSLOG_LOG" 2>/dev/null || return 0
@@ -247,6 +518,90 @@ run_sysupgrade() {
 	if grep -q 'Commencing upgrade' "$LOG_FILE" 2>/dev/null; then
 		log 'upgrade: sysupgrade handed off to upgraded; keeping image file'
 		return 0
+	fi
+	return 1
+}
+
+fetch_checksum_file() {
+	curl -fsSL --connect-timeout "$connect_timeout" --max-time 60 \
+		-H "User-Agent: $UA" \
+		"$1/$repo/releases/download/$tag/sha256sums.txt" -o "$SUM_FILE"
+}
+
+extract_expected_checksum() {
+	expected=$(extract_checksum)
+	case "$expected" in ''|*[!0-9a-fA-F]*) expected='';; esac
+}
+
+obtain_checksum() {
+	expected=''
+	if [ "$checksum_mode" = "official" ]; then
+		case "$asset_digest" in
+			sha256:*) expected=${asset_digest#sha256:} ;;
+			*) expected='' ;;
+		esac
+		case "$expected" in ''|*[!0-9a-fA-F]*) expected='';; esac
+		if [ "${#expected}" -eq 64 ]; then
+			log 'upgrade: checksum from GitHub API digest'
+			return 0
+		fi
+		attempt=1
+		max_attempts=1
+		[ "$auto_retry" = "1" ] && max_attempts=$((retry_count + 1))
+		while [ "$attempt" -le "$max_attempts" ]; do
+			log "upgrade: checksum attempt $attempt/$max_attempts via GitHub official ($(url_host "$download_base"))"
+			if fetch_checksum_file "$download_base"; then
+				extract_expected_checksum
+				if [ "${#expected}" -eq 64 ]; then
+					log 'upgrade: checksum from GitHub official sha256sums.txt'
+					return 0
+				fi
+			fi
+			if [ "$attempt" -lt "$max_attempts" ]; then
+				w_secs=$(retry_delay_seconds "$attempt")
+				log "upgrade: checksum retry $attempt/$retry_count in ${w_secs}s"
+				sleep "$w_secs"
+			fi
+			attempt=$((attempt + 1))
+		done
+		return 1
+	fi
+
+	attempt=1
+	max_attempts=1
+	[ "$auto_retry" = "1" ] && max_attempts=$((retry_count + 1))
+	while [ "$attempt" -le "$max_attempts" ]; do
+		log "upgrade: checksum attempt $attempt/$max_attempts via GitHub direct ($(url_host "$download_base"))"
+		if fetch_checksum_file "$download_base"; then
+			extract_expected_checksum
+			if [ "${#expected}" -eq 64 ]; then
+				log 'upgrade: checksum from GitHub direct'
+				return 0
+			fi
+		fi
+		if [ "$attempt" -lt "$max_attempts" ]; then
+			w_secs=$(retry_delay_seconds "$attempt")
+			log "upgrade: checksum retry $attempt/$retry_count in ${w_secs}s"
+			sleep "$w_secs"
+		fi
+		attempt=$((attempt + 1))
+	done
+	if [ "$auto_retry" = "1" ]; then
+		enabled_mirrors > "$STATE_DIR/mirrors.enabled"
+		mirror_idx=0
+		while IFS= read -r mirror_url; do
+			[ -n "$mirror_url" ] || continue
+			mirror_idx=$((mirror_idx + 1))
+			log "upgrade: checksum fallback to mirror $mirror_idx ($(url_host "$mirror_url"))"
+			if fetch_checksum_file "$mirror_url"; then
+				extract_expected_checksum
+				if [ "${#expected}" -eq 64 ]; then
+					rm -f "$STATE_DIR/mirrors.enabled"
+					return 0
+				fi
+			fi
+		done < "$STATE_DIR/mirrors.enabled"
+		rm -f "$STATE_DIR/mirrors.enabled"
 	fi
 	return 1
 }
@@ -287,26 +642,14 @@ run_upgrade() {
 	fi
 	write_meta
 
-	log "upgrade: downloading $tag/$asset"
-	if ! curl -fsSL --connect-timeout 8 --max-time 60 \
-		-H "User-Agent: $UA" \
-		"$download_base/$repo/releases/download/$tag/sha256sums.txt" -o "$SUM_FILE"; then
-		log 'upgrade: checksum download failed'
-		write_state failed download "$$"
+	log "upgrade: preparing $tag/$asset"
+	if ! obtain_checksum || [ -z "$expected" ] || [ "${#expected}" -ne 64 ]; then
+		log 'upgrade: checksum download failed or missing'
+		write_state failed checksum_download "$$"
 		return 1
 	fi
-	expected=$(extract_checksum)
-	if [ "${#expected}" -ne 64 ]; then
-		log "upgrade: checksum missing for $asset"
-		write_state failed checksum "$$"
-		return 1
-	fi
-	rm -f "$IMAGE_FILE"
-	if ! curl -fsSL --connect-timeout 8 --max-time 600 \
-		-H "User-Agent: $UA" \
-		"$download_base/$repo/releases/download/$tag/$asset" -o "$IMAGE_FILE"; then
-		log 'upgrade: firmware download failed'
-		rm -f "$IMAGE_FILE"
+	if ! download_firmware; then
+		log 'upgrade: firmware download failed (all download channels failed)'
 		write_state failed download "$$"
 		return 1
 	fi
@@ -378,7 +721,7 @@ start_job() {
 		error_reply busy
 		return
 	fi
-	rm -f "$STATE_DIR"/releases.json "$SUM_FILE" "$TEST_LOG" "$IMAGE_FILE"
+	rm -f "$STATE_DIR"/releases.json "$SUM_FILE" "$TEST_LOG" "$IMAGE_FILE" "$PROGRESS_FILE" "$CURL_RC_FILE"
 	archive_upgrade_log
 	: > "$LOG_FILE"
 	worker="$STATE_DIR/worker.sh"
@@ -406,6 +749,11 @@ config_reply() {
 	json_string_or_empty repository "$repo"
 	json_string_or_empty api_base "$api_base"
 	json_string_or_empty download_base "$download_base"
+	json_add_int auto_retry "$auto_retry"
+	json_add_int retry_count "$retry_count"
+	json_add_int connect_timeout "$connect_timeout"
+	json_string_or_empty checksum_mode "$checksum_mode"
+	json_string_or_empty mirrors "$mirror_entries_norm"
 	json_dump
 }
 
@@ -414,10 +762,20 @@ save_config() {
 	req_repo=''
 	req_api=''
 	req_dl=''
+	req_auto=''
+	req_retry=''
+	req_timeout=''
+	req_checksum=''
+	req_mirrors=''
 	json_load "$input" 2>/dev/null || { error_reply invalid; return; }
 	json_get_var req_repo repository
 	json_get_var req_api api_base
 	json_get_var req_dl download_base
+	json_get_var req_auto auto_retry
+	json_get_var req_retry retry_count
+	json_get_var req_timeout connect_timeout
+	json_get_var req_checksum checksum_mode
+	json_get_var req_mirrors mirrors
 
 	state=$(state_get)
 	case "$state" in
@@ -438,15 +796,80 @@ save_config() {
 	while [ "${req_dl%/}" != "$req_dl" ]; do req_dl=${req_dl%/}; done
 	valid_base "$req_dl" || { error_reply invalid_download_base; return; }
 
+	case "$req_auto" in
+		''|1|true|on|yes) req_auto=1 ;;
+		0|false|off|no) req_auto=0 ;;
+		*) error_reply invalid_auto_retry; return ;;
+	esac
+	case "$req_retry" in
+		'') req_retry=3 ;;
+		*[!0-9]*) error_reply invalid_retry_count; return ;;
+	esac
+	[ "$req_retry" -ge 1 ] 2>/dev/null && [ "$req_retry" -le 5 ] || { error_reply invalid_retry_count; return; }
+	case "$req_timeout" in
+		'') req_timeout=15 ;;
+		*[!0-9]*) error_reply invalid_connect_timeout; return ;;
+	esac
+	[ "$req_timeout" -ge 5 ] 2>/dev/null && [ "$req_timeout" -le 120 ] || { error_reply invalid_connect_timeout; return; }
+	case "$req_checksum" in
+		''|official) req_checksum=official ;;
+		follow) ;;
+		*) error_reply invalid_checksum_mode; return ;;
+	esac
+
+	mirrors_in="$STATE_DIR/mirrors.in"
+	mirrors_clean="$STATE_DIR/mirrors.clean"
+	printf '%s\n' "$req_mirrors" > "$mirrors_in"
+	: > "$mirrors_clean"
+	mirror_total=0
+	while IFS= read -r entry; do
+		[ -n "$entry" ] || continue
+		case "$entry" in
+			*'|'*) m_enabled=${entry%%|*}; m_url=${entry#*|} ;;
+			*) m_enabled=1; m_url=$entry ;;
+		esac
+		case "$m_enabled" in 0|1) ;; *) rm -f "$mirrors_in" "$mirrors_clean"; error_reply invalid_mirror; return ;; esac
+		while [ "${m_url%/}" != "$m_url" ]; do m_url=${m_url%/}; done
+		if ! valid_base "$m_url"; then
+			rm -f "$mirrors_in" "$mirrors_clean"
+			error_reply invalid_mirror
+			return
+		fi
+		mirror_total=$((mirror_total + 1))
+		if [ "$mirror_total" -gt 10 ]; then
+			rm -f "$mirrors_in" "$mirrors_clean"
+			error_reply too_many_mirrors
+			return
+		fi
+		printf '%s|%s\n' "$m_enabled" "$m_url" >> "$mirrors_clean"
+	done < "$mirrors_in"
+	req_mirrors_norm=$(cat "$mirrors_clean" 2>/dev/null)
+	rm -f "$mirrors_in" "$mirrors_clean"
+
 	uci -q get zwrt_update.main >/dev/null 2>&1 || uci -q set zwrt_update.main=update
-	if ! uci -q set "zwrt_update.main.repository=$req_repo" \
-		|| ! uci -q set "zwrt_update.main.api_base=$req_api" \
-		|| ! uci -q set "zwrt_update.main.download_base=$req_dl" \
-		|| ! uci -q commit zwrt_update; then
+	uci -q delete zwrt_update.main.mirror 2>/dev/null || true
+	save_ok=1
+	uci -q set "zwrt_update.main.repository=$req_repo" || save_ok=0
+	uci -q set "zwrt_update.main.api_base=$req_api" || save_ok=0
+	uci -q set "zwrt_update.main.download_base=$req_dl" || save_ok=0
+	uci -q set "zwrt_update.main.auto_retry=$req_auto" || save_ok=0
+	uci -q set "zwrt_update.main.retry_count=$req_retry" || save_ok=0
+	uci -q set "zwrt_update.main.connect_timeout=$req_timeout" || save_ok=0
+	uci -q set "zwrt_update.main.checksum_mode=$req_checksum" || save_ok=0
+	uci -q set "zwrt_update.main.mirrors_custom=1" || save_ok=0
+	if [ "$save_ok" = "1" ] && [ -n "$req_mirrors_norm" ]; then
+		while IFS= read -r entry; do
+			[ -n "$entry" ] || continue
+			uci -q add_list "zwrt_update.main.mirror=$entry" || save_ok=0
+		done <<EOF
+$req_mirrors_norm
+EOF
+	fi
+	if [ "$save_ok" != "1" ] || ! uci -q commit zwrt_update; then
 		error_reply config
 		return
 	fi
-	rm -f "$STATUS_FILE" "$META_FILE" "$RELEASES_FILE" "$IMAGE_FILE"
+	rm -f "$STATUS_FILE" "$META_FILE" "$RELEASES_FILE" "$IMAGE_FILE" "$PROGRESS_FILE" "$CURL_RC_FILE" "$STATE_DIR/mirrors.enabled"
 	archive_upgrade_log
 	: > "$LOG_FILE"
 	json_init
@@ -454,6 +877,11 @@ save_config() {
 	json_string_or_empty repository "$req_repo"
 	json_string_or_empty api_base "$req_api"
 	json_string_or_empty download_base "$req_dl"
+	json_add_int auto_retry "$req_auto"
+	json_add_int retry_count "$req_retry"
+	json_add_int connect_timeout "$req_timeout"
+	json_string_or_empty checksum_mode "$req_checksum"
+	json_string_or_empty mirrors "$req_mirrors_norm"
 	json_dump
 }
 
@@ -488,6 +916,26 @@ status_reply() {
 	esac
 
 	log_tail=$(tail -n 30 "$LOG_FILE" 2>/dev/null)
+	progress=$(jsonfilter -i "$PROGRESS_FILE" -e '@.percent' 2>/dev/null | head -n1)
+	progress_downloaded=$(jsonfilter -i "$PROGRESS_FILE" -e '@.downloaded' 2>/dev/null | head -n1)
+	progress_total=$(jsonfilter -i "$PROGRESS_FILE" -e '@.total' 2>/dev/null | head -n1)
+	progress_speed=$(jsonfilter -i "$PROGRESS_FILE" -e '@.speed' 2>/dev/null | head -n1)
+	progress_eta=$(jsonfilter -i "$PROGRESS_FILE" -e '@.eta' 2>/dev/null | head -n1)
+	progress_channel_index=$(jsonfilter -i "$PROGRESS_FILE" -e '@.channel_index' 2>/dev/null | head -n1)
+	progress_attempt=$(jsonfilter -i "$PROGRESS_FILE" -e '@.attempt' 2>/dev/null | head -n1)
+	progress_max_attempts=$(jsonfilter -i "$PROGRESS_FILE" -e '@.max_attempts' 2>/dev/null | head -n1)
+	progress_retry_number=$(jsonfilter -i "$PROGRESS_FILE" -e '@.retry_number' 2>/dev/null | head -n1)
+	progress_retry_count=$(jsonfilter -i "$PROGRESS_FILE" -e '@.retry_count' 2>/dev/null | head -n1)
+	progress_retry_in=$(jsonfilter -i "$PROGRESS_FILE" -e '@.retry_in' 2>/dev/null | head -n1)
+	progress_direct_failed=$(jsonfilter -i "$PROGRESS_FILE" -e '@.direct_failed' 2>/dev/null | head -n1)
+	progress_phase=$(jsonfilter -i "$PROGRESS_FILE" -e '@.phase' 2>/dev/null | head -n1)
+	progress_channel=$(jsonfilter -i "$PROGRESS_FILE" -e '@.channel' 2>/dev/null | head -n1)
+	progress_channel_name=$(jsonfilter -i "$PROGRESS_FILE" -e '@.channel_name' 2>/dev/null | head -n1)
+	progress_channel_host=$(jsonfilter -i "$PROGRESS_FILE" -e '@.channel_host' 2>/dev/null | head -n1)
+	for progress_var in progress progress_downloaded progress_total progress_speed progress_eta progress_channel_index progress_attempt progress_max_attempts progress_retry_number progress_retry_count progress_retry_in progress_direct_failed; do
+		eval "progress_val=\$$progress_var"
+		case "$progress_val" in ''|*[!0-9]*) eval "$progress_var=0" ;; esac
+	done
 	json_init
 	json_string_or_empty state "$state"
 	json_string_or_empty error "$err"
@@ -496,6 +944,11 @@ status_reply() {
 	json_string_or_empty current "$cur_ts"
 	json_string_or_empty current_desc "$cur_desc"
 	json_string_or_empty repository "$repo"
+	json_add_int auto_retry "$auto_retry"
+	json_add_int retry_count "$retry_count"
+	json_add_int connect_timeout "$connect_timeout"
+	json_string_or_empty checksum_mode "$checksum_mode"
+	json_string_or_empty mirrors "$mirror_entries_norm"
 	json_string_or_empty latest "$(meta_get latest)"
 	json_string_or_empty tag "$(meta_get tag)"
 	json_string_or_empty asset "$(meta_get asset)"
@@ -503,12 +956,28 @@ status_reply() {
 	json_string_or_empty url "$(meta_get url)"
 	json_string_or_empty checked_at "$(meta_get checked_at)"
 	json_string_or_empty log_tail "$log_tail"
+	json_add_int progress "$progress"
+	json_add_int progress_downloaded "$progress_downloaded"
+	json_add_int progress_total "$progress_total"
+	json_add_int progress_speed "$progress_speed"
+	json_add_int progress_eta "$progress_eta"
+	json_string_or_empty progress_phase "$progress_phase"
+	json_string_or_empty progress_channel "$progress_channel"
+	json_add_int progress_channel_index "$progress_channel_index"
+	json_string_or_empty progress_channel_name "$progress_channel_name"
+	json_string_or_empty progress_channel_host "$progress_channel_host"
+	json_add_int progress_attempt "$progress_attempt"
+	json_add_int progress_max_attempts "$progress_max_attempts"
+	json_add_int progress_retry_number "$progress_retry_number"
+	json_add_int progress_retry_count "$progress_retry_count"
+	json_add_int progress_retry_in "$progress_retry_in"
+	json_add_int progress_direct_failed "$progress_direct_failed"
 	json_dump
 }
 
 case "$1" in
 	list)
-		printf '%s\n' '{"status":{},"config":{},"save_config":{"repository":"","api_base":"","download_base":""},"check":{},"upgrade":{"tag":"","keep_config":"1"}}'
+		printf '%s\n' '{"status":{},"config":{},"save_config":{"repository":"","api_base":"","download_base":"","auto_retry":"1","retry_count":"3","connect_timeout":"15","checksum_mode":"official","mirrors":""},"check":{},"upgrade":{"tag":"","keep_config":"1"}}'
 		;;
 	call)
 		input=$(cat)

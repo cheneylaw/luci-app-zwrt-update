@@ -11,6 +11,10 @@
 - 默认保留配置；刷入前可取消勾选“保留配置更新”，此时以 `sysupgrade -n` 清空配置刷入；刷入时设备会重启
 - 兼容新版 OpenWrt / ZWRT 的 `sysupgrade` 交接机制：`procd` 被 `/sbin/upgraded` 替换后即使命令返回非零，也不会误判失败或删除待刷写镜像
 - 升级日志持久化到 `/etc/zwrt-update/update.log`，重启后仍可查看；最近一次升级日志会备份到 `/etc/zwrt-update/last-upgrade.log`，系统日志同步保存到 `/etc/zwrt-update/update-syslog.log`
+- 下载进度卡片：后台下载时显示百分比、已下载 / 总大小、下载速度、预计剩余时间，以及“下载固件 → 校验镜像 → 刷入并重启”阶段条；离开页面后返回会自动恢复最新进度，顶部状态徽章同步显示进度
+- 下载容错与自动回退：默认开启自动重试与加速镜像回退；GitHub 直连失败后按配置次数重试（默认额外重试 3 次，等待 2 / 5 / 10 秒；连接超时默认 15 秒），仍失败时按顺序尝试已启用的 GitHub 加速镜像（默认启用 `ghproxy.net` 和 `gh-proxy.com`）
+- 校验值来源优先使用 GitHub 官方：优先读取 `api.github.com` Release asset 的 `sha256` digest，取不到时再直连下载 `sha256sums.txt`；加速镜像默认只用于传输固件，下载完成后仍强制校验 SHA-256，校验不一致不会刷写
+- 全部下载通道都失败时，进度卡会列出每个通道的结果，并提供“重试下载”和“手动上传固件”入口
 - 保留配置升级前会自动确保 `system.@system[0].zte_onu_net_init=1` 已写入，避免新固件首启脚本 `99-zte-onu-network` 把自定义 LAN IP 重置为 `192.168.1.1`；若标记写入失败会中止刷入并报错
 - 通过 `/lib/upgrade/keep.d/luci-app-zwrt-update` 把插件自身以及 `/etc/config/network`、`/etc/config/system` 纳入 sysupgrade 保留清单；保留配置更新后插件页面、后台、ACL 和网络配置不会丢失
 - 浅色/深色模式下均优化了辅助文字与标签的对比度
@@ -78,9 +82,9 @@ rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache
 
 本仓库根目录的 `Makefile` 可以作为一个标准 OpenWrt package 使用。以后把这个仓库加入 `feeds.extra.conf` 或 `package/` 后，在 `plugins.conf` 中加入 `luci-app-zwrt-update` 即可编译进固件。
 
-## 自定义更新源
+## 自定义更新源与容错策略
 
-可以在「系统 → ZWRT 固件更新 → 更新源设置」里填写自己的 GitHub 仓库（`owner/repo`）以及兼容 GitHub API 的地址；留空则恢复默认值。设置保存在 `/etc/config/zwrt_update`，sysupgrade 保留配置时不会丢失。
+可以在「系统 → ZWRT 固件更新 → 更新源设置」里填写自己的 GitHub 仓库（`owner/repo`）以及兼容 GitHub API 的地址；在「下载源与容错」里配置自动重试开关、直连重试次数（1–5 次，默认 3 次）、连接超时（8 / 15 / 30 秒，默认 15 秒）、加速镜像列表（可拖动排序、增删、单独启停）和校验文件来源（默认 GitHub 官方）。设置保存在 `/etc/config/zwrt_update`，sysupgrade 保留配置时不会丢失。
 
 也可以直接通过 UCI 修改：
 
@@ -89,6 +93,14 @@ uci set zwrt_update.main=update
 uci set zwrt_update.main.repository='your-name/your-repo'
 uci set zwrt_update.main.api_base='https://api.github.com'
 uci set zwrt_update.main.download_base='https://github.com'
+uci set zwrt_update.main.auto_retry='1'
+uci set zwrt_update.main.retry_count='3'
+uci set zwrt_update.main.connect_timeout='15'
+uci set zwrt_update.main.checksum_mode='official'
+uci set zwrt_update.main.mirrors_custom='1'
+uci -q delete zwrt_update.main.mirror
+uci add_list zwrt_update.main.mirror='1|https://ghproxy.net/https://github.com'
+uci add_list zwrt_update.main.mirror='1|https://gh-proxy.com/https://github.com'
 uci commit zwrt_update
 ```
 
@@ -99,9 +111,19 @@ config update 'main'
 	option repository 'your-name/your-repo'
 	option api_base 'https://api.github.com'
 	option download_base 'https://github.com'
+	option auto_retry '1'
+	option retry_count '3'
+	option connect_timeout '15'
+	option checksum_mode 'official'
+	option mirrors_custom '1'
+	list mirror '1|https://ghproxy.net/https://github.com'
+	list mirror '1|https://gh-proxy.com/https://github.com'
 ```
 
-`api_base` / `download_base` 仅用于测试或反代镜像；默认都是 GitHub 官方地址。仓库需按本插件的 Release 命名规则发布 `机型号-YYMMDD-HHMM` 标签和对应的 `*-squashfs-sysupgrade.bin`。
+- `mirror` 列表每项格式为 `启用状态|镜像地址`，`1` 表示启用、`0` 表示停用；回退时只尝试启用的镜像，并按列表顺序依次尝试。
+- `checksum_mode` 为 `official` 时校验值优先来自 GitHub API 的 Release digest，其次直连下载 `sha256sums.txt`；设为 `follow` 时校验文件和固件使用同一组下载通道。
+- `auto_retry=0` 时仅尝试 GitHub 直连一次，不重试也不回退镜像。
+- `api_base` / `download_base` 默认都是 GitHub 官方地址；`download_base` 可指向自定义反代，仓库需按本插件的 Release 命名规则发布 `机型号-YYMMDD-HHMM` 标签和对应的 `*-squashfs-sysupgrade.bin`。
 
 ## 说明
 
