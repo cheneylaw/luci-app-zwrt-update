@@ -16,7 +16,7 @@ TEST_LOG=$STATE_DIR/sysupgrade-test.log
 DEFAULT_REPO=cheneylaw/ZWRT-Build
 DEFAULT_API=https://api.github.com
 DEFAULT_DOWNLOAD=https://github.com
-UA="luci-app-zwrt-update/0.2.1"
+UA="luci-app-zwrt-update/0.2.2"
 
 prepare() {
 	mkdir -p "$STATE_DIR" || return 1
@@ -214,6 +214,21 @@ extract_checksum() {
 	awk -v a="$asset" '$2 == a { print $1; exit }' "$SUM_FILE" 2>/dev/null
 }
 
+run_sysupgrade() {
+	if sysupgrade "$@" "$IMAGE_FILE" >> "$LOG_FILE" 2>&1; then
+		return 0
+	fi
+	# On newer OpenWrt/ZTE builds sysupgrade hands off to /sbin/upgraded via
+	# procd, which then replaces procd itself. The ubus call can therefore
+	# fail/close without a reply and sysupgrade exits non-zero after printing
+	# this line. Keep the image in place so upgraded can still flash it.
+	if grep -q 'Commencing upgrade' "$LOG_FILE" 2>/dev/null; then
+		log 'upgrade: sysupgrade handed off to upgraded; keeping image file'
+		return 0
+	fi
+	return 1
+}
+
 run_upgrade() {
 	requested=${1:-}
 	keep_config=${2:-1}
@@ -294,7 +309,7 @@ run_upgrade() {
 	if [ "$keep_config" = "0" ]; then
 		log "upgrade: flashing $asset without keeping configuration"
 		write_state flashing '' "$$"
-		if ! sysupgrade -n "$IMAGE_FILE" >> "$LOG_FILE" 2>&1; then
+		if ! run_sysupgrade -n; then
 			rm -f "$IMAGE_FILE"
 			log 'upgrade: sysupgrade -n returned non-zero'
 			write_state failed flash "$$"
@@ -319,7 +334,7 @@ run_upgrade() {
 		fi
 		log "upgrade: flashing $asset with configuration kept (lan_ip=${lan_ip:-unknown})"
 		write_state flashing '' "$$"
-		if ! sysupgrade "$IMAGE_FILE" >> "$LOG_FILE" 2>&1; then
+		if ! run_sysupgrade; then
 			rm -f "$IMAGE_FILE"
 			log 'upgrade: sysupgrade returned non-zero'
 			write_state failed flash "$$"
