@@ -34,7 +34,7 @@ dl_retry_in=0
 dl_direct_failed=0
 DEFAULT_API=https://api.github.com
 DEFAULT_DOWNLOAD=https://github.com
-UA="luci-app-zwrt-update/0.2.5"
+UA="luci-app-zwrt-update/0.2.6"
 
 prepare() {
 	mkdir -p "$STATE_DIR" || return 1
@@ -905,6 +905,10 @@ EOF
 			uci -q commit github || { error_reply config; return; }
 		fi
 	elif [ -n "$req_token" ]; then
+		if [ ! -s /etc/config/github ]; then
+			printf "config github 'main'\n" > /etc/config/github || { error_reply config; return; }
+			chmod 600 /etc/config/github 2>/dev/null || true
+		fi
 		uci -q get github.main >/dev/null 2>&1 || uci -q set github.main=github || { error_reply config; return; }
 		uci -q set "github.main.token=$req_token" && uci -q commit github || { error_reply config; return; }
 	fi
