@@ -396,6 +396,8 @@ html[data-darkmode="true"] .zwu-wrap,
 
 .zwu-wrap .zwu-btn svg { display: block; width: 15px; height: 15px; flex-shrink: 0; }
 .zwu-wrap .zwu-btn:active { transform: translateY(1px); }
+.zwu-wrap .zwu-btn:focus-visible { outline: 2px solid var(--zwu-brand); outline-offset: 2px; }
+.zwu-wrap .zwu-keep-check:focus-visible { outline: 2px solid var(--zwu-brand); outline-offset: 2px; }
 
 .zwu-wrap .zwu-btn:disabled,
 .zwu-wrap .zwu-btn[disabled] {
@@ -1145,6 +1147,15 @@ html[data-darkmode="true"] .zwu-wrap,
 .zwu-radio-name { color: var(--zwu-text); font-size: 12.5px; font-weight: 750; }
 .zwu-radio-desc { margin-top: 2px; color: var(--zwu-text-faint); font-size: 11px; line-height: 1.45; }
 .zwu-fault-grid { margin-top: 4px; }
+.zwu-fault-columns {
+	display: grid;
+	grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
+	gap: 20px;
+	align-items: start;
+	margin-top: 14px;
+}
+.zwu-fault-col { min-width: 0; }
+.zwu-fault-col .zwu-subhead { margin-top: 0; }
 
 .zwu-log-box {
 	max-height: 260px;
@@ -1193,11 +1204,135 @@ html[data-darkmode="true"] .zwu-wrap,
 
 .zwu-tip strong { color: var(--zwu-warn); font-weight: 750; }
 
+/* 标签页导航 */
+.zwu-tabs {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 6px;
+	margin: 0 0 16px;
+	padding: 6px;
+	border: 1px solid var(--zwu-card-border);
+	border-radius: 14px;
+	background: var(--zwu-card);
+	box-shadow: var(--zwu-shadow);
+}
+
+.zwu-tab {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 7px;
+	min-height: 44px;
+	padding: 8px 10px;
+	border: 1px solid transparent;
+	border-radius: 10px;
+	background: transparent;
+	color: var(--zwu-text-soft);
+	font-family: inherit;
+	font-size: 13px;
+	font-weight: 750;
+	line-height: 1.2;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background .18s ease, color .18s ease, border-color .18s ease;
+}
+
+.zwu-tab:hover { background: color-mix(in srgb, var(--zwu-brand-soft) 55%, transparent); color: var(--zwu-text); }
+.zwu-tab.zwu-active { border-color: var(--zwu-brand-border); background: var(--zwu-brand-soft); color: var(--zwu-brand); }
+.zwu-tab:focus-visible { outline: 2px solid var(--zwu-brand); outline-offset: 2px; }
+.zwu-tab-icon { display: inline-flex; width: 16px; height: 16px; flex-shrink: 0; }
+.zwu-tab-icon svg { display: block; width: 100%; height: 100%; }
+
+.zwu-tab-dot {
+	display: none;
+	width: 6px;
+	height: 6px;
+	flex-shrink: 0;
+	margin-left: 1px;
+	border-radius: 50%;
+}
+.zwu-tab-dot.zwu-tab-dot-ok { display: inline-block; background: var(--zwu-success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--zwu-success) 16%, transparent); }
+.zwu-tab-dot.zwu-tab-dot-busy { display: inline-block; background: var(--zwu-brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--zwu-brand) 18%, transparent); animation: zwu-tab-dot-pulse 1.4s ease-in-out infinite; }
+.zwu-tab-dot.zwu-tab-dot-error { display: inline-block; background: var(--zwu-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--zwu-danger) 16%, transparent); }
+
+@keyframes zwu-tab-dot-pulse {
+	0%, 100% { opacity: 1; transform: scale(1); }
+	50% { opacity: .45; transform: scale(.8); }
+}
+
+.zwu-tab-dirty {
+	display: none;
+	width: 6px;
+	height: 6px;
+	flex-shrink: 0;
+	margin-left: 1px;
+	border-radius: 50%;
+	background: var(--zwu-warn);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--zwu-warn) 15%, transparent);
+}
+.zwu-tab.zwu-dirty .zwu-tab-dirty { display: inline-block; }
+
+.zwu-tab-panel { animation: zwu-tab-panel-in .18s ease; }
+@keyframes zwu-tab-panel-in {
+	from { opacity: 0; transform: translateY(4px); }
+	to { opacity: 1; transform: none; }
+}
+
+.zwu-confirm-target {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 8px;
+	margin: 0 0 10px;
+	color: var(--zwu-text);
+	font-size: 12.5px;
+	font-weight: 650;
+}
+
+.zwu-confirm-target strong {
+	color: var(--zwu-warn);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+	font-size: 12px;
+	font-weight: 800;
+	overflow-wrap: anywhere;
+}
+.zwu-confirm-target > span { color: var(--zwu-text-soft); font-size: 11.5px; font-weight: 600; }
+.zwu-confirm-box.zwu-confirm-reset .zwu-confirm-target strong { color: var(--zwu-danger); }
+
+.zwu-config-note {
+	display: flex;
+	align-items: flex-start;
+	gap: 9px;
+	margin-top: 14px;
+	padding: 11px 12px;
+	border: 1px solid var(--zwu-brand-border);
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--zwu-brand-soft) 55%, var(--zwu-card));
+	color: var(--zwu-text-soft);
+	font-size: 11.5px;
+	line-height: 1.55;
+}
+
+.zwu-config-note-icon { display: inline-flex; width: 15px; height: 15px; flex-shrink: 0; margin-top: 2px; color: var(--zwu-brand); }
+.zwu-config-note-icon svg { display: block; width: 100%; height: 100%; }
+.zwu-config-note code {
+	padding: 1px 5px;
+	border-radius: 5px;
+	background: color-mix(in srgb, var(--zwu-brand-soft) 72%, var(--zwu-bg));
+	color: var(--zwu-brand);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+	font-size: 10.5px;
+}
+
 @media (max-width: 640px) {
 	.zwu-page-head { flex-direction: column; align-items: flex-start; gap: 10px; margin-bottom: 14px; }
 	.zwu-page-title { font-size: 22px; }
 	.zwu-subtitle { font-size: 12.5px; }
 	.zwu-badge { margin-top: 0; padding: 6px 10px; font-size: 12px; }
+	.zwu-tabs { gap: 4px; margin-bottom: 12px; padding: 5px; border-radius: 12px; }
+	.zwu-tab { min-height: 40px; gap: 2px; padding: 7px 2px; border-radius: 8px; font-size: 12px; }
+	.zwu-tab-icon { width: 12px; height: 12px; }
+	.zwu-tab-dot, .zwu-tab-dirty { width: 5px; height: 5px; margin-left: 0; }
 	.zwu-card { border-radius: 12px; margin-bottom: 12px; }
 	.zwu-card-head { gap: 10px; padding: 14px 14px 12px; }
 	.zwu-card-body { padding: 0 14px 16px; }
@@ -1216,12 +1351,24 @@ html[data-darkmode="true"] .zwu-wrap,
 	.zwu-en { display: none; }
 	.zwu-card-sub { font-size: 12px; }
 	.zwu-form-grid { grid-template-columns: 1fr; gap: 12px; }
-	.zwu-info-grid { grid-template-columns: 1fr; gap: 8px; }
-	.zwu-info-item.zwu-wide { grid-column: auto; }
+	.zwu-fault-columns { grid-template-columns: 1fr; gap: 16px; margin-top: 12px; }
+	.zwu-info-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+	.zwu-info-item { padding: 9px 9px; border-radius: 9px; }
+	.zwu-info-label { margin-bottom: 3px; font-size: 11px; }
+	.zwu-info-value { font-size: 11.5px; line-height: 1.45; }
+	.zwu-info-value.zwu-mono { font-size: 10.5px; }
+	.zwu-info-value.zwu-mono .zwu-time-strong { font-size: 12px; }
 	.zwu-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 	.zwu-actions .zwu-btn { width: 100%; }
 	.zwu-actions .zwu-btn-ghost { grid-column: 1 / -1; }
 	.zwu-form-actions .zwu-btn { flex: 1 1 auto; }
+	.zwu-confirm-target { font-size: 12px; }
+	.zwu-config-note { padding: 10px; font-size: 11px; }
+}
+
+@media (max-width: 360px) {
+	.zwu-tab { font-size: 11px; }
+	.zwu-tab-icon { display: none; }
 }
 `;
 
@@ -1308,6 +1455,8 @@ return view.extend({
 		let cfg = (data && data[1]) || {};
 		let confirmOpen = false;
 		let lastKeepConfig = '1';
+		let checkPending = false;
+		let upgradePending = false;
 
 		const repoInput = E('input', {
 			'id': 'zwu-repo',
@@ -1401,7 +1550,7 @@ return view.extend({
 			item.addEventListener('keydown', function(ev) {
 				if (ev.key === 'Enter' || ev.key === ' ') {
 					ev.preventDefault();
-					setChecksumMode(item.getAttribute('data-mode'));
+					item.click();
 				}
 			});
 		});
@@ -1437,6 +1586,7 @@ return view.extend({
 		const currentDescEl = E('div', { 'class': 'zwu-info-value' }, [ '-' ]);
 
 		const checkBtn = button('zwu-btn zwu-btn-primary', '检查更新', iconCheck, function() { doCheck(); });
+		const confirmTarget = E('div', { 'class': 'zwu-confirm-target' });
 		const confirmText = E('p', {});
 		const confirmKeep = E('input', {
 			'id': 'zwu-keep-config',
@@ -1454,25 +1604,34 @@ return view.extend({
 			])
 		]);
 		const upgradeBtn = button('zwu-btn zwu-btn-danger', '下载并刷入', iconDownload, function() {
+			if (confirmOpen || checkPending || upgradePending) return;
+			if (st.state !== 'available' || !st.tag) return;
 			confirmOpen = true;
 			confirmKeep.checked = true;
 			updateConfirm();
-			paint(st);
+			syncActions();
+			try { cancelBtn.focus({ preventScroll: true }); } catch (e) { cancelBtn.focus(); }
+			try { confirmBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
 		});
 		const releaseLink = button('zwu-btn zwu-btn-ghost', '查看 Release', iconExternal, null);
 		releaseLink.setAttribute('target', '_blank');
 		releaseLink.setAttribute('rel', 'noopener noreferrer');
+		const statusActions = E('div', { 'class': 'zwu-actions' }, [ checkBtn, upgradeBtn, releaseLink ]);
 
 		const confirmBtn = button('zwu-btn zwu-btn-danger', '确认下载并刷入', null, function() { doUpgrade(); });
-		const cancelBtn = button('zwu-btn zwu-btn-ghost', '取消', null, function() {
-			confirmOpen = false;
-			paint(st);
-		});
+		const cancelBtn = button('zwu-btn zwu-btn-ghost', '取消', null, function() { closeConfirm(true); });
 		const confirmBox = E('div', { 'class': 'zwu-confirm-box', 'style': 'display:none;' }, [
+			confirmTarget,
 			confirmKeepOption,
 			confirmText,
 			E('div', { 'class': 'zwu-actions zwu-actions-tight' }, [ confirmBtn, cancelBtn ])
 		]);
+		confirmBox.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Escape' && confirmOpen) {
+				ev.preventDefault();
+				closeConfirm(true);
+			}
+		});
 
 		const progressIcon = E('div', { 'class': 'zwu-card-icon', 'aria-hidden': 'true' });
 		progressIcon.innerHTML = iconDownload;
@@ -1945,6 +2104,7 @@ return view.extend({
 				}
 				fillConfig(res);
 				paint(await callStatus());
+				clearSettingsDirty();
 				if (clearToken) {
 					setCfgMessage('Token 已清除，后续请求将匿名访问 GitHub API。', false);
 					setFaultMessage('Token 已清除。', false);
@@ -1963,8 +2123,70 @@ return view.extend({
 			}
 		}
 
+		function closeConfirm(returnFocus) {
+			if (!confirmOpen) return;
+			confirmOpen = false;
+			syncActions();
+			if (returnFocus) {
+				try { upgradeBtn.focus({ preventScroll: true }); } catch (e) {
+					try { upgradeBtn.focus(); } catch (e2) {}
+				}
+			}
+		}
+
+		function syncActions() {
+			const busy = busyStates.indexOf(st.state) >= 0;
+			const available = st.state === 'available' && !!st.tag;
+			const locked = busy || checkPending || upgradePending;
+			if (confirmOpen && (!available || locked)) confirmOpen = false;
+			const showConfirm = confirmOpen && available && !locked;
+
+			checkBtn.disabled = locked || showConfirm;
+			upgradeBtn.disabled = !available || locked || showConfirm;
+			upgradeBtn.style.display = available ? '' : 'none';
+			confirmBtn.disabled = upgradePending;
+
+			const releaseUrl = st.url && /^https?:\/\//.test(st.url) ? st.url : '';
+			releaseLink.style.display = releaseUrl ? '' : 'none';
+			if (releaseUrl) releaseLink.href = releaseUrl;
+			else releaseLink.removeAttribute('href');
+
+			confirmBox.style.display = showConfirm ? '' : 'none';
+			statusActions.style.display = (showConfirm || locked) ? 'none' : '';
+		}
+
+		function updateFirmwareTabDot(next) {
+			if (!firmwareTabDot) return;
+			const state = next && next.state;
+			firmwareTabDot.className = 'zwu-tab-dot';
+			firmwareTabDot.removeAttribute('title');
+			firmwareTabDot.setAttribute('aria-label', '');
+			if (state === 'checking') {
+				firmwareTabDot.classList.add('zwu-tab-dot-busy');
+				firmwareTabDot.title = '正在检查更新';
+				firmwareTabDot.setAttribute('aria-label', '正在检查更新');
+			} else if (state === 'downloading' || state === 'verifying' || state === 'flashing') {
+				firmwareTabDot.classList.add('zwu-tab-dot-busy');
+				firmwareTabDot.title = '固件更新任务进行中';
+				firmwareTabDot.setAttribute('aria-label', '固件更新任务进行中');
+			} else if (state === 'available') {
+				firmwareTabDot.classList.add('zwu-tab-dot-ok');
+				firmwareTabDot.title = '发现新固件';
+				firmwareTabDot.setAttribute('aria-label', '发现新固件');
+			} else if (state === 'failed') {
+				firmwareTabDot.classList.add('zwu-tab-dot-error');
+				firmwareTabDot.title = '上次更新检查或刷入失败';
+				firmwareTabDot.setAttribute('aria-label', '上次更新检查或刷入失败');
+			}
+		}
+
 		function updateConfirm() {
 			const keep = confirmKeep.checked;
+			confirmTarget.textContent = '';
+			confirmTarget.appendChild(document.createTextNode('即将刷入：'));
+			confirmTarget.appendChild(E('strong', {}, [ st.tag || '—' ]));
+			if (st.current)
+				confirmTarget.appendChild(E('span', {}, [ '当前固件 ' + st.current ]));
 			confirmText.textContent = keep
 				? '将下载固件并执行 sysupgrade，刷入后保留当前配置。刷入期间不要断电，也不要关闭页面。'
 				: '将下载固件并执行 sysupgrade -n，刷入后不保留当前配置（所有设置恢复默认）。刷入期间不要断电，也不要关闭页面。';
@@ -2225,19 +2447,11 @@ return view.extend({
 
 		function paint(next) {
 			st = next || {};
-			const busy = busyStates.indexOf(st.state) >= 0;
 			const available = st.state === 'available' && !!st.tag;
 			paintProgress(st);
-
-			checkBtn.disabled = busy;
-			upgradeBtn.disabled = !available || busy;
-			upgradeBtn.style.display = available ? '' : 'none';
-			const releaseUrl = st.url && /^https?:\/\//.test(st.url) ? st.url : '';
-			releaseLink.style.display = releaseUrl ? '' : 'none';
-			if (releaseUrl) releaseLink.href = releaseUrl;
-			else releaseLink.removeAttribute('href');
-			confirmBox.style.display = (confirmOpen && available && !busy) ? '' : 'none';
-			if (!available || busy) confirmOpen = false;
+			updateFirmwareTabDot(checkPending ? { state: 'checking' } : (upgradePending ? { state: 'downloading' } : st));
+			updateConfirm();
+			syncActions();
 
 			const latestTag = st.tag || '';
 			const latestTime = st.latest || splitTagTime(latestTag).time;
@@ -2254,7 +2468,13 @@ return view.extend({
 			checkedEl.textContent = st.checked_at || '-';
 			currentDescEl.textContent = st.current_desc || '-';
 
-			if (st.state === 'failed') {
+			if (checkPending) {
+				setMessage('正在检查 GitHub Releases…', false, 'info');
+				setTopBadge('info', '检查中');
+			} else if (upgradePending) {
+				setMessage('正在启动下载任务…', false, 'info');
+				setTopBadge('info', '准备下载');
+			} else if (st.state === 'failed') {
 				setMessage('更新失败：' + errorText(st.error), true, 'error');
 				setTopBadge('error', st.error === 'download' ? '下载失败' : '更新失败');
 			} else if (available) {
@@ -2321,45 +2541,70 @@ return view.extend({
 		}
 
 		async function doCheck() {
+			if (checkPending || upgradePending) return;
 			confirmOpen = false;
-			confirmBox.style.display = 'none';
-			checkBtn.disabled = true;
+			checkPending = true;
+			syncActions();
+			updateFirmwareTabDot({ state: 'checking' });
 			setMessage('正在检查 GitHub Releases…', false, 'info');
 			setTopBadge('info', '检查中');
 			try {
 				const res = await callCheck();
 				if (res && res.error) {
+					checkPending = false;
 					setMessage('检查失败：' + errorText(res.error), true, 'error');
 					setTopBadge('error', '检查失败');
-					checkBtn.disabled = false;
+					updateFirmwareTabDot({ state: 'failed' });
+					syncActions();
 					return;
 				}
-				paint(await callStatus());
+				const next = await callStatus();
+				checkPending = false;
+				paint(next);
 			} catch (e) {
+				checkPending = false;
 				setMessage('检查失败：' + (e.message || e), true, 'error');
 				setTopBadge('error', '检查失败');
-				checkBtn.disabled = false;
+				updateFirmwareTabDot({ state: 'failed' });
+				syncActions();
+			} finally {
+				checkPending = false;
+				syncActions();
 			}
 		}
 
 		async function doUpgrade() {
-			if (!st.tag) return;
-			confirmBtn.disabled = true;
+			if (!st.tag || upgradePending || checkPending) return;
+			const tag = st.tag;
+			confirmOpen = false;
+			upgradePending = true;
 			lastKeepConfig = confirmKeep.checked ? '1' : '0';
+			syncActions();
+			updateFirmwareTabDot({ state: 'downloading' });
+			setMessage('正在启动下载任务…', false, 'info');
+			setTopBadge('info', '准备下载');
 			try {
-				const res = await callUpgrade(st.tag, lastKeepConfig);
+				const res = await callUpgrade(tag, lastKeepConfig);
 				if (res && res.error) {
+					upgradePending = false;
 					setMessage('刷入失败：' + errorText(res.error), true, 'error');
 					setTopBadge('error', '刷入失败');
+					updateFirmwareTabDot({ state: 'failed' });
+					syncActions();
 					return;
 				}
-				confirmOpen = false;
-				paint(await callStatus());
+				const next = await callStatus();
+				upgradePending = false;
+				paint(next);
 			} catch (e) {
+				upgradePending = false;
 				setMessage('刷入失败：' + (e.message || e), true, 'error');
 				setTopBadge('error', '刷入失败');
+				updateFirmwareTabDot({ state: 'failed' });
+				syncActions();
 			} finally {
-				confirmBtn.disabled = false;
+				upgradePending = false;
+				syncActions();
 			}
 		}
 
@@ -2382,14 +2627,10 @@ return view.extend({
 			}
 		}
 
+		const configNoteIcon = E('span', { 'class': 'zwu-config-note-icon', 'aria-hidden': 'true' });
+		configNoteIcon.innerHTML = iconInfo;
 		const configCard = card(iconGear, '更新源设置', 'Update Source',
-			E('span', {}, [
-				'自定义 GitHub 仓库与 API / 下载地址；配置保存在 ',
-				E('code', {}, [ '/etc/config/zwrt_update' ]),
-				'，保留配置升级不会丢失。GitHub Token 共享保存在 ',
-				E('code', {}, [ '/etc/config/github' ]),
-				'，Lusion 主题更新也会复用。'
-			]), [
+			'自定义 GitHub 仓库与 API / 下载地址，并与 Lusion 主题更新共享只读 Token。', [
 				E('div', { 'class': 'zwu-form-grid' }, [
 					field('仓库', '*', repoInput, [ '格式为 ', E('strong', {}, [ 'owner/repo' ]), '，例如 ', E('code', {}, [ 'your-name/ZWRT-Build' ]), '。' ], true),
 					field('API 地址', '可选', apiInput, [ '留空恢复默认 GitHub API 地址。' ]),
@@ -2407,10 +2648,20 @@ return view.extend({
 					saveCfgBtn,
 					E('span', { 'class': 'zwu-save-hint' }, [ '保存后点击“检查更新”使用新仓库' ])
 				]),
-				cfgMsg
+				cfgMsg,
+				E('div', { 'class': 'zwu-config-note' }, [
+					configNoteIcon,
+					E('span', {}, [
+						'仓库与 API 设置保存在 ',
+						E('code', {}, [ '/etc/config/zwrt_update' ]),
+						'；GitHub Token 共享保存在 ',
+						E('code', {}, [ '/etc/config/github' ]),
+						'（权限 600），Lusion 主题更新也会复用，保留配置升级不会丢失。'
+					])
+				])
 			]);
 
-		const statusCard = card(iconDevice, '固件状态', 'Firmware Status', '当前设备、检查结果与可刷入固件信息。', [
+		const statusCard = card(iconDevice, '固件状态', 'Firmware Status', '当前设备版本、最新 Release 与可刷入固件；下载和刷入进度会在本标签下方显示。', [
 			banner,
 			E('div', { 'class': 'zwu-info-grid' }, [
 				infoItem('当前设备', deviceEl),
@@ -2422,7 +2673,7 @@ return view.extend({
 				infoItem('固件文件', assetEl, 'zwu-wide'),
 				infoItem('当前固件描述', currentDescEl, 'zwu-wide')
 			]),
-			E('div', { 'class': 'zwu-actions' }, [ checkBtn, upgradeBtn, releaseLink ]),
+			statusActions,
 			confirmBox
 		]);
 
@@ -2439,26 +2690,31 @@ return view.extend({
 					field('直连重试次数', '可选', retrySelect, '直连失败后额外重试的次数。'),
 					field('连接超时', '可选', timeoutSelect, '每次连接 GitHub 或镜像的超时时间。')
 				]),
-				E('div', { 'class': 'zwu-subhead' }, [
-					E('span', {}, [ '加速镜像' ]),
-					E('small', {}, [ '按顺序回退，仅直连失败时启用' ])
-				]),
-				mirrorRows,
-				addMirrorBtn,
-				E('div', { 'class': 'zwu-divider' }),
-				E('div', { 'class': 'zwu-subhead' }, [
-					E('span', {}, [ '校验文件来源' ]),
-					E('small', {}, [ '校验值不跟随镜像' ])
-				]),
-				E('div', { 'class': 'zwu-radio-list', 'role': 'radiogroup', 'aria-label': '校验文件来源' }, [
-					checksumOfficialCard,
-					checksumFollowCard
+				E('div', { 'class': 'zwu-fault-columns' }, [
+					E('div', { 'class': 'zwu-fault-col' }, [
+						E('div', { 'class': 'zwu-subhead' }, [
+							E('span', {}, [ '加速镜像' ]),
+							E('small', {}, [ '按顺序回退，仅直连失败时启用' ])
+						]),
+						mirrorRows,
+						addMirrorBtn
+					]),
+					E('div', { 'class': 'zwu-fault-col' }, [
+						E('div', { 'class': 'zwu-subhead' }, [
+							E('span', {}, [ '校验文件来源' ]),
+							E('small', {}, [ '校验值不跟随镜像' ])
+						]),
+						E('div', { 'class': 'zwu-radio-list', 'role': 'radiogroup', 'aria-label': '校验文件来源' }, [
+							checksumOfficialCard,
+							checksumFollowCard
+						])
+					])
 				]),
 				E('div', { 'class': 'zwu-form-actions' }, [ saveFaultBtn, resetFaultBtn ]),
 				faultMsg
 			]);
 
-		const logCard = card(iconLog, '运行日志', 'Execution Log', '最近一次检查或刷入任务的运行输出。', [ logEl ]);
+		const logCard = card(iconLog, '运行日志', 'Execution Log', '最近一次检查或刷入任务的运行输出，保留最近 30 行。', [ logEl ]);
 
 		const tip = E('div', { 'class': 'zwu-tip' }, [
 			E('span', { 'class': 'zwu-tip-icon', 'aria-hidden': 'true' }, [ '!' ]),
@@ -2467,6 +2723,77 @@ return view.extend({
 				'刷入会重启设备；若机型只提供 initramfs.itb，本插件不会自动刷写，请使用 U-Boot/原厂工具。'
 			])
 		]);
+
+		function tabButton(name, label, iconHtml, active) {
+			const btn = E('button', {
+				'id': 'zwu-tab-' + name,
+				'class': 'zwu-tab' + (active ? ' zwu-active' : ''),
+				'type': 'button',
+				'role': 'tab',
+				'aria-selected': active ? 'true' : 'false',
+				'aria-controls': 'zwu-panel-' + name,
+				'data-tab': name,
+				'tabindex': active ? '0' : '-1'
+			});
+			const icon = E('span', { 'class': 'zwu-tab-icon', 'aria-hidden': 'true' });
+			icon.innerHTML = iconHtml;
+			btn.appendChild(icon);
+			btn.appendChild(E('span', { 'class': 'zwu-tab-label' }, [ label ]));
+			return btn;
+		}
+
+		const tabFirmware = tabButton('firmware', '固件更新', iconDevice, true);
+		const firmwareTabDot = E('span', { 'class': 'zwu-tab-dot', 'aria-hidden': 'true' });
+		tabFirmware.appendChild(firmwareTabDot);
+
+		const tabDownload = tabButton('download', '下载与校验', iconShield, false);
+		tabDownload.appendChild(E('span', { 'class': 'zwu-tab-dirty', 'title': '有未保存的修改', 'aria-label': '有未保存的修改' }));
+
+		const tabSource = tabButton('source', '更新源', iconGear, false);
+		tabSource.appendChild(E('span', { 'class': 'zwu-tab-dirty', 'title': '有未保存的修改', 'aria-label': '有未保存的修改' }));
+
+		const tabLog = tabButton('log', '运行日志', iconLog, false);
+		const tabButtons = [ tabFirmware, tabDownload, tabSource, tabLog ];
+
+		const tabPanels = {
+			firmware: E('section', {
+				'id': 'zwu-panel-firmware',
+				'class': 'zwu-tab-panel',
+				'role': 'tabpanel',
+				'aria-labelledby': 'zwu-tab-firmware',
+				'data-panel': 'firmware'
+			}, [ statusCard, progressCard, tip ]),
+			download: E('section', {
+				'id': 'zwu-panel-download',
+				'class': 'zwu-tab-panel',
+				'role': 'tabpanel',
+				'aria-labelledby': 'zwu-tab-download',
+				'data-panel': 'download',
+				'style': 'display:none;'
+			}, [ faultCard ]),
+			source: E('section', {
+				'id': 'zwu-panel-source',
+				'class': 'zwu-tab-panel',
+				'role': 'tabpanel',
+				'aria-labelledby': 'zwu-tab-source',
+				'data-panel': 'source',
+				'style': 'display:none;'
+			}, [ configCard ]),
+			log: E('section', {
+				'id': 'zwu-panel-log',
+				'class': 'zwu-tab-panel',
+				'role': 'tabpanel',
+				'aria-labelledby': 'zwu-tab-log',
+				'data-panel': 'log',
+				'style': 'display:none;'
+			}, [ logCard ])
+		};
+
+		const tabBar = E('nav', {
+			'class': 'zwu-tabs',
+			'role': 'tablist',
+			'aria-label': '固件更新功能'
+		}, tabButtons);
 
 		const root = E('div', { 'class': 'zwu-wrap' }, [
 			E('style', {}, [ styles ]),
@@ -2478,16 +2805,69 @@ return view.extend({
 				]),
 				topBadge
 			]),
-			configCard,
-			statusCard,
-			progressCard,
-			faultCard,
-			logCard,
-			tip
+			tabBar,
+			tabPanels.firmware,
+			tabPanels.download,
+			tabPanels.source,
+			tabPanels.log
 		]);
+
+		function switchTab(name) {
+			const panel = tabPanels[name];
+			if (!panel) return;
+			tabButtons.forEach(function(tab) {
+				const on = tab.getAttribute('data-tab') === name;
+				tab.classList.toggle('zwu-active', on);
+				tab.setAttribute('aria-selected', String(on));
+				tab.setAttribute('tabindex', on ? '0' : '-1');
+			});
+			Object.keys(tabPanels).forEach(function(key) {
+				tabPanels[key].style.display = key === name ? '' : 'none';
+			});
+		}
+
+		function markDownloadDirty() {
+			tabDownload.classList.add('zwu-dirty');
+		}
+
+		function markSourceDirty() {
+			tabSource.classList.add('zwu-dirty');
+		}
+
+		function clearSettingsDirty() {
+			tabDownload.classList.remove('zwu-dirty');
+			tabSource.classList.remove('zwu-dirty');
+		}
+
+		tabButtons.forEach(function(tab, index) {
+			tab.addEventListener('click', function() {
+				switchTab(tab.getAttribute('data-tab'));
+			});
+			tab.addEventListener('keydown', function(ev) {
+				if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft' && ev.key !== 'Home' && ev.key !== 'End') return;
+				ev.preventDefault();
+				let next = index;
+				if (ev.key === 'ArrowRight') next = (index + 1) % tabButtons.length;
+				else if (ev.key === 'ArrowLeft') next = (index - 1 + tabButtons.length) % tabButtons.length;
+				else if (ev.key === 'Home') next = 0;
+				else if (ev.key === 'End') next = tabButtons.length - 1;
+				tabButtons[next].focus();
+				switchTab(tabButtons[next].getAttribute('data-tab'));
+			});
+		});
+
+		configCard.addEventListener('input', markSourceDirty);
+		configCard.addEventListener('change', markSourceDirty);
+		faultCard.addEventListener('input', markDownloadDirty);
+		faultCard.addEventListener('change', markDownloadDirty);
+		faultCard.addEventListener('click', function(ev) {
+			const target = ev.target.closest ? ev.target.closest('button, .zwu-radio-card') : null;
+			if (target) markDownloadDirty();
+		});
 
 		fillConfig(cfg);
 		updateConfirm();
+		switchTab('firmware');
 		paint(st);
 
 		poll.add(async function() {

@@ -16,6 +16,8 @@
 - 校验值来源优先使用 GitHub 官方：优先读取 `api.github.com` Release asset 的 `sha256` digest，取不到时再直连下载 `sha256sums.txt`；加速镜像默认只用于传输固件，下载完成后仍强制校验 SHA-256，校验不一致不会刷写
 - 全部下载通道都失败时，进度卡会列出每个通道的结果，并提供“重试下载”和“手动上传固件”入口
 - 保留配置升级前会自动确保 `system.@system[0].zte_onu_net_init=1` 已写入，避免新固件首启脚本 `99-zte-onu-network` 把自定义 LAN IP 重置为 `192.168.1.1`；若标记写入失败会中止刷入并报错
+- 页面分为「固件更新 / 下载与校验 / 更新源 / 运行日志」四个标签页，固件状态与进度、下载容错配置、更新源配置和日志分区展示；标签圆点提示新固件、任务进行中、失败以及未保存的设置修改
+- 防误点刷入流程：点击“下载并刷入”后隐藏主操作行，只显示确认框并标明即将刷入的 Release 标签与当前固件；默认聚焦“取消”，支持 Esc 取消，每次打开确认框都会重置为保留配置；检查或下载请求启动期间锁定按钮，避免重复点击或误刷
 - 通过 `/lib/upgrade/keep.d/luci-app-zwrt-update` 把插件自身以及 `/etc/config/network`、`/etc/config/system`、`/etc/config/github` 纳入 sysupgrade 保留清单；保留配置更新后插件页面、后台、ACL、网络配置和已保存的 GitHub Token 不会丢失
 - 浅色/深色模式下均优化了辅助文字与标签的对比度
 - 可选 GitHub Token：在更新页填写只读 Token 后保存到共享配置 `/etc/config/github`（`github.main.token`），请求 `api.github.com` 时自动附加认证头，避免共享代理出口触发匿名 API 限额；Token 只发送给 `api.github.com`，不会发送给镜像站或普通固件下载地址；留空时保持匿名访问
@@ -86,7 +88,7 @@ rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache
 
 ## 自定义更新源与容错策略
 
-可以在「系统 → ZWRT 固件更新 → 更新源设置」里填写自己的 GitHub 仓库（`owner/repo`）以及兼容 GitHub API 的地址；在「下载源与容错」里配置自动重试开关、直连重试次数（1–5 次，默认 3 次）、连接超时（8 / 15 / 30 秒，默认 15 秒）、加速镜像列表（可拖动排序、增删、单独启停）和校验文件来源（默认 GitHub 官方）。设置保存在 `/etc/config/zwrt_update`，sysupgrade 保留配置时不会丢失。
+可以在「系统 → ZWRT 固件更新 → 更新源」标签里填写自己的 GitHub 仓库（`owner/repo`）以及兼容 GitHub API 的地址；在「下载与校验」标签里配置自动重试开关、直连重试次数（1–5 次，默认 3 次）、连接超时（8 / 15 / 30 秒，默认 15 秒）、加速镜像列表（可拖动排序、增删、单独启停）和校验文件来源（默认 GitHub 官方）。设置保存在 `/etc/config/zwrt_update`，sysupgrade 保留配置时不会丢失。
 
 也可以直接通过 UCI 修改：
 
@@ -129,7 +131,7 @@ config update 'main'
 
 ## GitHub Token（可选）
 
-如果路由器通过共享代理出口访问 GitHub，匿名 API 很容易遇到 `403 rate limit exceeded`。可以在「系统 → ZWRT 固件更新 → 更新源设置」的 **GitHub Token** 输入框填写一个只读 Token（密码输入框，保存后不会回显），点击“保存仓库设置”即可。也可以直接通过 UCI 配置：
+如果路由器通过共享代理出口访问 GitHub，匿名 API 很容易遇到 `403 rate limit exceeded`。可以在「系统 → ZWRT 固件更新 → 更新源」标签的 **GitHub Token** 输入框填写一个只读 Token（密码输入框，保存后不会回显），点击“保存仓库设置”即可。也可以直接通过 UCI 配置：
 
 ```sh
 uci set github.main=github

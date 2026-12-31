@@ -34,7 +34,7 @@ dl_retry_in=0
 dl_direct_failed=0
 DEFAULT_API=https://api.github.com
 DEFAULT_DOWNLOAD=https://github.com
-UA="luci-app-zwrt-update/0.2.6"
+UA="luci-app-zwrt-update/0.2.7"
 
 prepare() {
 	mkdir -p "$STATE_DIR" || return 1
