@@ -39,14 +39,20 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/cheneylaw/luci-app-zwrt-up
 wget -qO- https://raw.githubusercontent.com/cheneylaw/luci-app-zwrt-update/main/install.sh | sh
 ```
 
-脚本会从本仓库最新 Release 下载安装包，安装/覆盖插件文件并保留已有的 `/etc/config/zwrt_update` 自定义配置，自动重启 rpcd 并清理 LuCI 缓存。安装完成后刷新 LuCI，在「系统 → ZWRT 固件更新」打开页面。
+脚本在支持 `apk` 的固件（如 ZWRT 25.12）上会优先下载并安装正式 APK，安装/升级后软件包列表中的版本号与实际文件保持一致，并保留已有的 `/etc/config/zwrt_update` 自定义配置；如果 APK 下载或安装失败，或者设备没有 `apk`，则回退到通用 `tar.gz` 安装包覆盖插件文件。安装完成后会重启 rpcd 并清理服务端 LuCI 缓存，请强制刷新浏览器页面（`Ctrl+F5` 或清除站点缓存），再进入「系统 → ZWRT 固件更新」打开页面。
 
-如果当前网络无法直连 GitHub Release 下载地址，脚本会自动回退到仓库内置的同版本安装包（`dist/luci-app-zwrt-update.tar.gz`）。
+如果当前网络无法直连 GitHub Release 下载地址，脚本会自动回退到仓库内置的同版本安装包（`dist/luci-app-zwrt-update.tar.gz`）。通过 `tar.gz` 回退安装时，插件文件会更新，但软件包数据库中的版本号可能仍显示为旧版本。
 
 如需指定镜像地址，可设置环境变量：
 
 ```sh
 ZWRT_UPDATE_TARBALL_URL='https://example.com/luci-app-zwrt-update.tar.gz' sh install.sh
+```
+
+也可以单独指定 APK 镜像地址（仅 `apk` 系统生效）：
+
+```sh
+ZWRT_UPDATE_APK_URL='https://example.com/luci-app-zwrt-update.apk' sh install.sh
 ```
 
 ## APK 安装 / 更新
@@ -64,7 +70,7 @@ wget -O /tmp/luci-app-zwrt-update.apk \
 apk add --allow-untrusted /tmp/luci-app-zwrt-update.apk
 ```
 
-APK 安装/升级会保留已有的 `/etc/config/zwrt_update` 配置，也不会改动共享的 `/etc/config/github`，安装后会自动清理 LuCI 缓存并重载 rpcd。安装完成后刷新 LuCI，在「系统 → ZWRT 固件更新」打开页面。
+APK 安装/升级会保留已有的 `/etc/config/zwrt_update` 配置，也不会改动共享的 `/etc/config/github`，安装后会自动清理 LuCI 缓存并重载 rpcd。安装完成后请强制刷新浏览器页面（`Ctrl+F5` 或清除站点缓存），再进入「系统 → ZWRT 固件更新」打开页面。
 
 ## 安装
 

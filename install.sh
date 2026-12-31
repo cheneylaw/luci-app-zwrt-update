@@ -9,7 +9,9 @@ set -e
 
 REPO="cheneylaw/luci-app-zwrt-update"
 TARBALL_URL="${ZWRT_UPDATE_TARBALL_URL:-}"
+APK_URL="${ZWRT_UPDATE_APK_URL:-}"
 TMP_DIR="/tmp/luci-app-zwrt-update-install.$$"
+CONFIG_BACKUP=""
 
 cleanup() {
 	rm -rf "$TMP_DIR"
@@ -23,7 +25,7 @@ trap cleanup EXIT INT TERM
 
 fetch() {
 	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL --connect-timeout 8 --max-time 120 "$1" -o "$2"
+		curl -fsSL --connect-timeout 8 --max-time 120 --retry 2 "$1" -o "$2"
 	elif command -v wget >/dev/null 2>&1; then
 		wget -q -T 10 -O "$2" "$1"
 	else
@@ -32,9 +34,58 @@ fetch() {
 	fi
 }
 
-mkdir -p "$TMP_DIR"
-TARBALL="$TMP_DIR/luci-app-zwrt-update.tar.gz"
+backup_config() {
+	CONFIG_BACKUP=""
+	if [ -f /etc/config/zwrt_update ]; then
+		CONFIG_BACKUP="$TMP_DIR/zwrt_update.config"
+		cp -a /etc/config/zwrt_update "$CONFIG_BACKUP"
+	fi
+}
 
+restore_config() {
+	if [ -n "$CONFIG_BACKUP" ] && [ -f "$CONFIG_BACKUP" ]; then
+		cp -a "$CONFIG_BACKUP" /etc/config/zwrt_update
+	fi
+	[ -f /etc/config/zwrt_update ] && chmod 644 /etc/config/zwrt_update
+	rm -f /etc/config/zwrt_update.apk-new
+}
+
+refresh_luci() {
+	echo "正在重启 rpcd 并清理 LuCI 缓存..."
+	/etc/init.d/rpcd restart
+	rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache
+	sync
+}
+
+mkdir -p "$TMP_DIR"
+
+# 支持 apk 的固件优先安装正式 APK，保证软件包数据库中的版本号同步更新。
+if [ -z "$TARBALL_URL" ] && command -v apk >/dev/null 2>&1; then
+	[ -n "$APK_URL" ] || APK_URL="https://github.com/$REPO/releases/latest/download/luci-app-zwrt-update.apk"
+	APK_FILE="$TMP_DIR/luci-app-zwrt-update.apk"
+	echo "正在下载 luci-app-zwrt-update 最新 APK 安装包..."
+	echo "尝试 GitHub Release：$APK_URL"
+	if fetch "$APK_URL" "$APK_FILE"; then
+		backup_config
+		echo "正在通过 apk 安装/升级插件..."
+		if apk add --allow-untrusted --force-reinstall "$APK_FILE"; then
+			restore_config
+			refresh_luci
+			INSTALLED_PKG="$(apk list -I luci-app-zwrt-update 2>/dev/null | head -n 1 | awk '{print $1}')"
+			echo "luci-app-zwrt-update 安装完成${INSTALLED_PKG:+（$INSTALLED_PKG）}。"
+			echo "请强制刷新 LuCI 页面（Ctrl+F5 或清除站点缓存）后，再进入「系统 → ZWRT 固件更新」。"
+			exit 0
+		fi
+		restore_config
+		rm -f "$APK_FILE"
+		echo "APK 安装失败，改用通用 tar.gz 安装包..." >&2
+	else
+		rm -f "$APK_FILE"
+		echo "APK 下载失败，改用通用 tar.gz 安装包..." >&2
+	fi
+fi
+
+TARBALL="$TMP_DIR/luci-app-zwrt-update.tar.gz"
 echo "正在下载 luci-app-zwrt-update 最新安装包..."
 download_ok=0
 if [ -n "$TARBALL_URL" ]; then
@@ -79,18 +130,12 @@ if [ -z "$ROOT_DIR" ] || [ ! -f "$ROOT_DIR/usr/libexec/rpcd/luci.zwrt_update" ];
 fi
 
 # 保留用户已有的自定义更新源配置
-CONFIG_BACKUP=""
-if [ -f /etc/config/zwrt_update ]; then
-	CONFIG_BACKUP="$TMP_DIR/zwrt_update.config"
-	cp -a /etc/config/zwrt_update "$CONFIG_BACKUP"
-fi
+backup_config
 
 echo "正在安装插件文件..."
 cp -a "$ROOT_DIR/." /
 
-if [ -n "$CONFIG_BACKUP" ]; then
-	cp -a "$CONFIG_BACKUP" /etc/config/zwrt_update
-fi
+restore_config
 
 chmod 755 /usr/libexec/rpcd/luci.zwrt_update
 chmod 644 \
@@ -98,11 +143,11 @@ chmod 644 \
 	/usr/share/luci/menu.d/luci-app-zwrt-update.json \
 	/usr/share/rpcd/acl.d/luci-app-zwrt-update.json \
 	/lib/upgrade/keep.d/luci-app-zwrt-update
-[ -f /etc/config/zwrt_update ] && chmod 644 /etc/config/zwrt_update
 
-echo "正在重启 rpcd 并清理 LuCI 缓存..."
-/etc/init.d/rpcd restart
-rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache
-sync
+refresh_luci
 
-echo "luci-app-zwrt-update 安装完成。请刷新 LuCI，在「系统 → ZWRT 固件更新」打开页面。"
+echo "luci-app-zwrt-update 安装完成。"
+if command -v apk >/dev/null 2>&1; then
+	echo "注意：本次通过 tar.gz 覆盖安装，apk 软件包列表中的版本号可能仍显示旧版本；插件实际文件已更新。"
+fi
+echo "请强制刷新 LuCI 页面（Ctrl+F5 或清除站点缓存）后，再进入「系统 → ZWRT 固件更新」。"
