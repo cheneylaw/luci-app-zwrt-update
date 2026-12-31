@@ -16,8 +16,10 @@
 - 校验值来源优先使用 GitHub 官方：优先读取 `api.github.com` Release asset 的 `sha256` digest，取不到时再直连下载 `sha256sums.txt`；加速镜像默认只用于传输固件，下载完成后仍强制校验 SHA-256，校验不一致不会刷写
 - 全部下载通道都失败时，进度卡会列出每个通道的结果，并提供“重试下载”和“手动上传固件”入口
 - 保留配置升级前会自动确保 `system.@system[0].zte_onu_net_init=1` 已写入，避免新固件首启脚本 `99-zte-onu-network` 把自定义 LAN IP 重置为 `192.168.1.1`；若标记写入失败会中止刷入并报错
-- 通过 `/lib/upgrade/keep.d/luci-app-zwrt-update` 把插件自身以及 `/etc/config/network`、`/etc/config/system` 纳入 sysupgrade 保留清单；保留配置更新后插件页面、后台、ACL 和网络配置不会丢失
+- 通过 `/lib/upgrade/keep.d/luci-app-zwrt-update` 把插件自身以及 `/etc/config/network`、`/etc/config/system`、`/etc/config/github` 纳入 sysupgrade 保留清单；保留配置更新后插件页面、后台、ACL、网络配置和已保存的 GitHub Token 不会丢失
 - 浅色/深色模式下均优化了辅助文字与标签的对比度
+- 可选 GitHub Token：在更新页填写只读 Token 后保存到共享配置 `/etc/config/github`（`github.main.token`），请求 `api.github.com` 时自动附加认证头，避免共享代理出口触发匿名 API 限额；Token 只发送给 `api.github.com`，不会发送给镜像站或普通固件下载地址；留空时保持匿名访问
+- Lusion 主题在线更新会读取同一个 `/etc/config/github` 配置，配置一次即可同时提升固件更新和主题更新检查的 GitHub API 额度；未配置 Token 时两个插件都继续匿名工作
 - 支持在 LuCI 页面自定义 GitHub 仓库（`owner/repo`）以及 API/下载地址，默认使用 `cheneylaw/ZWRT-Build`
 - 不自动刷 `initramfs.itb`（仅 U-Boot/原厂工具使用）
 
@@ -60,7 +62,7 @@ wget -O /tmp/luci-app-zwrt-update.apk \
 apk add --allow-untrusted /tmp/luci-app-zwrt-update.apk
 ```
 
-APK 安装/升级会保留已有的 `/etc/config/zwrt_update` 配置，安装后会自动清理 LuCI 缓存并重载 rpcd。安装完成后刷新 LuCI，在「系统 → ZWRT 固件更新」打开页面。
+APK 安装/升级会保留已有的 `/etc/config/zwrt_update` 配置，也不会改动共享的 `/etc/config/github`，安装后会自动清理 LuCI 缓存并重载 rpcd。安装完成后刷新 LuCI，在「系统 → ZWRT 固件更新」打开页面。
 
 ## 安装
 
@@ -125,8 +127,25 @@ config update 'main'
 - `auto_retry=0` 时仅尝试 GitHub 直连一次，不重试也不回退镜像。
 - `api_base` / `download_base` 默认都是 GitHub 官方地址；`download_base` 可指向自定义反代，仓库需按本插件的 Release 命名规则发布 `机型号-YYMMDD-HHMM` 标签和对应的 `*-squashfs-sysupgrade.bin`。
 
+## GitHub Token（可选）
+
+如果路由器通过共享代理出口访问 GitHub，匿名 API 很容易遇到 `403 rate limit exceeded`。可以在「系统 → ZWRT 固件更新 → 更新源设置」的 **GitHub Token** 输入框填写一个只读 Token（密码输入框，保存后不会回显），点击“保存仓库设置”即可。也可以直接通过 UCI 配置：
+
+```sh
+uci set github.main=github
+uci set github.main.token='github_pat_xxx'
+uci commit github
+chmod 600 /etc/config/github
+```
+
+- 配置文件 `/etc/config/github` 由固件更新插件和 Lusion 主题在线更新共用，读取方式为 `uci -q get github.main.token`。
+- 页面只显示“已配置 / 未配置”，不会把已保存的 Token 返回给浏览器；留空保存会保留原 Token，点击“清除 Token”即可删除。
+- Token 只在请求 `https://api.github.com` 时通过 `Authorization: Bearer ...` 发送，不会发送给加速镜像、下载地址或普通代理流量。
+- 未配置 Token 时保持匿名访问，不影响其他用户使用；匿名访问每个出口 IP 每小时约 60 次，配置 Token 后额度提升到每小时 5000 次（按 Token 计算）。
+- `/etc/config/github` 已加入 sysupgrade 保留清单，系统默认的 `/etc/config/` 备份也会包含它；如果介意 Token 明文进入备份压缩包，请使用只读、可随时撤销的 Fine-grained Token。
+
 ## 说明
 
-- GitHub API 未登录时单个公网 IP 每小时约 60 次请求；手动检查一般够用。
+- GitHub API 未登录时单个公网 IP 每小时约 60 次请求；配置只读 Token 后为每小时 5000 次，适合共享代理或多设备共用出口的环境。
 - 更新页只负责“检查 → 下载 → 校验 → 刷入”，不会在后台自动刷机。
 - 如果机型只有 `initramfs.itb`（没有 sysupgrade 镜像），页面会提示不支持在线刷入。

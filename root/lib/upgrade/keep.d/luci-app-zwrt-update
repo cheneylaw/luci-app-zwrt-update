@@ -7,3 +7,4 @@
 /www/luci-static/resources/view/system/zwrt-update.js
 /lib/upgrade/keep.d/luci-app-zwrt-update
 /etc/zwrt-update
+/etc/config/github

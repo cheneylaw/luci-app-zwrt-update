@@ -35,7 +35,7 @@ const callConfig = rpc.declare({
 const callSaveConfig = rpc.declare({
 	object: 'luci.zwrt_update',
 	method: 'save_config',
-	params: [ 'repository', 'api_base', 'download_base', 'auto_retry', 'retry_count', 'connect_timeout', 'checksum_mode', 'mirrors' ],
+	params: [ 'repository', 'api_base', 'download_base', 'auto_retry', 'retry_count', 'connect_timeout', 'checksum_mode', 'mirrors', 'github_token', 'clear_github_token' ],
 	expect: { '': {} },
 	reject: true
 });
@@ -63,6 +63,7 @@ const errors = {
 	invalid_mirror: '加速镜像地址必须是 http:// 或 https:// 开头的有效地址。',
 	too_many_mirrors: '加速镜像最多添加 10 个。',
 	invalid_checksum_mode: '校验文件来源参数无效。',
+	invalid_github_token: 'GitHub Token 格式无效，请检查后重试。',
 	config: '保存更新设置失败。',
 	state: '无法创建更新临时目录。'
 };
@@ -433,6 +434,8 @@ html[data-darkmode="true"] .zwu-wrap,
 }
 
 .zwu-save-hint { color: var(--zwu-text-faint); font-size: 12px; }
+.zwu-token-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.zwu-token-clear { padding: 4px 10px; min-height: 0; font-size: 12px; }
 
 .zwu-hint {
 	min-height: 0;
@@ -1330,7 +1333,17 @@ return view.extend({
 			'spellcheck': 'false',
 			'autocomplete': 'off'
 		});
+		const tokenInput = E('input', {
+			'id': 'zwu-github-token',
+			'class': 'zwu-input',
+			'type': 'password',
+			'placeholder': 'github_pat_...',
+			'spellcheck': 'false',
+			'autocomplete': 'new-password'
+		});
+		const tokenStatus = E('span', { 'class': 'zwu-save-hint' });
 		const cfgMsg = E('p', { 'class': 'zwu-hint', 'role': 'status', 'aria-live': 'polite' });
+		const tokenClearBtn = button('zwu-btn zwu-btn-ghost zwu-token-clear', '清除 Token', null, function() { doSaveConfig(true); });
 		const saveCfgBtn = button('zwu-btn zwu-btn-primary', '保存仓库设置', iconSave, function() { doSaveConfig(); });
 
 		const autoRetrySwitch = E('button', {
@@ -1873,6 +1886,13 @@ return view.extend({
 			repoInput.value = v.repository || '';
 			apiInput.value = v.api_base || '';
 			downloadInput.value = v.download_base || '';
+			const tokenConfigured = v.token_configured === true || String(v.token_configured) === '1';
+			tokenInput.value = '';
+			tokenInput.placeholder = tokenConfigured ? '已配置，留空保持不变' : 'github_pat_...';
+			tokenStatus.textContent = tokenConfigured
+				? '已配置：请求 GitHub API 时使用（Token 只发送给 api.github.com）'
+				: '未配置：使用匿名访问，每小时受 GitHub 60 次限制';
+			tokenClearBtn.style.display = tokenConfigured ? '' : 'none';
 			const autoOn = v.auto_retry === undefined ? true : String(v.auto_retry) === '1';
 			autoRetrySwitch.classList.toggle('zwu-on', autoOn);
 			autoRetrySwitch.setAttribute('aria-checked', String(autoOn));
@@ -1886,17 +1906,21 @@ return view.extend({
 			}
 		}
 
-		async function doSaveConfig() {
+		async function doSaveConfig(clearToken) {
+			clearToken = clearToken === true;
+			const pendingMsg = clearToken ? '正在清除 Token…' : '正在保存设置…';
 			saveCfgBtn.disabled = true;
 			saveFaultBtn.disabled = true;
-			setCfgMessage('正在保存设置…', false);
-			setFaultMessage('正在保存设置…', false);
+			tokenClearBtn.disabled = true;
+			setCfgMessage(pendingMsg, false);
+			setFaultMessage(pendingMsg, false);
 			const mirrors = collectMirrorLines();
 			if (mirrors.error) {
 				setCfgMessage('保存失败：' + mirrors.error, true);
 				setFaultMessage('保存失败：' + mirrors.error, true);
 				saveCfgBtn.disabled = false;
 				saveFaultBtn.disabled = false;
+				tokenClearBtn.disabled = false;
 				return;
 			}
 			const autoRetry = autoRetrySwitch.classList.contains('zwu-on') ? '1' : '0';
@@ -1909,7 +1933,9 @@ return view.extend({
 					retrySelect.value,
 					timeoutSelect.value,
 					getChecksumMode(),
-					mirrors.value
+					mirrors.value,
+					tokenInput.value.trim(),
+					clearToken ? '1' : '0'
 				);
 				if (res && res.error) {
 					const msg = '保存失败：' + errorText(res.error);
@@ -1919,8 +1945,13 @@ return view.extend({
 				}
 				fillConfig(res);
 				paint(await callStatus());
-				setCfgMessage('已保存，点击“检查更新”使用新仓库。', false);
-				setFaultMessage('已保存，下次下载将按新的重试与镜像策略执行。', false);
+				if (clearToken) {
+					setCfgMessage('Token 已清除，后续请求将匿名访问 GitHub API。', false);
+					setFaultMessage('Token 已清除。', false);
+				} else {
+					setCfgMessage('已保存，点击“检查更新”使用新仓库。', false);
+					setFaultMessage('已保存，下次下载将按新的重试与镜像策略执行。', false);
+				}
 			} catch (e) {
 				const msg = '保存失败：' + (e.message || e);
 				setCfgMessage(msg, true);
@@ -1928,6 +1959,7 @@ return view.extend({
 			} finally {
 				saveCfgBtn.disabled = false;
 				saveFaultBtn.disabled = false;
+				tokenClearBtn.disabled = false;
 			}
 		}
 
@@ -2354,12 +2386,22 @@ return view.extend({
 			E('span', {}, [
 				'自定义 GitHub 仓库与 API / 下载地址；配置保存在 ',
 				E('code', {}, [ '/etc/config/zwrt_update' ]),
-				'，保留配置升级不会丢失。'
+				'，保留配置升级不会丢失。GitHub Token 共享保存在 ',
+				E('code', {}, [ '/etc/config/github' ]),
+				'，Lusion 主题更新也会复用。'
 			]), [
 				E('div', { 'class': 'zwu-form-grid' }, [
 					field('仓库', '*', repoInput, [ '格式为 ', E('strong', {}, [ 'owner/repo' ]), '，例如 ', E('code', {}, [ 'your-name/ZWRT-Build' ]), '。' ], true),
 					field('API 地址', '可选', apiInput, [ '留空恢复默认 GitHub API 地址。' ]),
-					field('下载地址', '可选', downloadInput, [ '留空恢复默认 GitHub 下载地址。' ])
+					field('下载地址', '可选', downloadInput, [ '留空恢复默认 GitHub 下载地址。' ]),
+					E('div', { 'class': 'zwu-field zwu-full' }, [
+						E('label', { 'class': 'zwu-field-label', 'for': tokenInput.id }, [ 'GitHub Token ', E('span', { 'class': 'zwu-opt' }, [ '可选' ]) ]),
+						tokenInput,
+						E('div', { 'class': 'zwu-token-row' }, [ tokenStatus, tokenClearBtn ]),
+						E('p', { 'class': 'zwu-field-hint' }, [
+							'只读 Fine-grained Token（仅需 GitHub 公共仓库读取权限）即可提升 API 额度；留空保持当前配置不变，Token 不会发送给镜像站。'
+						])
+					])
 				]),
 				E('div', { 'class': 'zwu-form-actions' }, [
 					saveCfgBtn,

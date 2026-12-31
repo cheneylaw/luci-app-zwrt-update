@@ -34,7 +34,7 @@ dl_retry_in=0
 dl_direct_failed=0
 DEFAULT_API=https://api.github.com
 DEFAULT_DOWNLOAD=https://github.com
-UA="luci-app-zwrt-update/0.2.4"
+UA="luci-app-zwrt-update/0.2.5"
 
 prepare() {
 	mkdir -p "$STATE_DIR" || return 1
@@ -50,6 +50,10 @@ archive_upgrade_log() {
 cfg_get() {
 	val=$(uci -q get "zwrt_update.main.$1" 2>/dev/null) || val=''
 	printf '%s' "$val"
+}
+
+shared_github_token() {
+	uci -q get github.main.token 2>/dev/null | tr -d '\r\n ' | head -n1
 }
 
 valid_repo() {
@@ -126,6 +130,7 @@ load_config() {
 	[ "$connect_timeout" -le 120 ] || connect_timeout=120
 	checksum_mode=$(cfg_get checksum_mode)
 	case "$checksum_mode" in follow) ;; *) checksum_mode=official ;; esac
+	github_token=$(shared_github_token)
 	load_mirror_entries
 }
 
@@ -207,10 +212,13 @@ write_meta() {
 }
 
 fetch_releases() {
-	curl -fsSL --connect-timeout "$connect_timeout" --max-time 30 \
+	set -- -fsSL --connect-timeout "$connect_timeout" --max-time 30 \
 		-H 'Accept: application/vnd.github+json' \
-		-H "User-Agent: $UA" \
-		"$api_base/repos/$repo/releases?per_page=100" -o "$RELEASES_FILE"
+		-H "User-Agent: $UA"
+	case "$api_base" in
+		https://api.github.com) [ -n "$github_token" ] && set -- "$@" -H "Authorization: Bearer $github_token" ;;
+	esac
+	curl "$@" "$api_base/repos/$repo/releases?per_page=100" -o "$RELEASES_FILE"
 }
 
 select_release() {
@@ -754,6 +762,11 @@ config_reply() {
 	json_add_int connect_timeout "$connect_timeout"
 	json_string_or_empty checksum_mode "$checksum_mode"
 	json_string_or_empty mirrors "$mirror_entries_norm"
+	if [ -n "$github_token" ]; then
+		json_add_boolean token_configured 1
+	else
+		json_add_boolean token_configured 0
+	fi
 	json_dump
 }
 
@@ -767,6 +780,8 @@ save_config() {
 	req_timeout=''
 	req_checksum=''
 	req_mirrors=''
+	req_token=''
+	req_clear_token=''
 	json_load "$input" 2>/dev/null || { error_reply invalid; return; }
 	json_get_var req_repo repository
 	json_get_var req_api api_base
@@ -776,6 +791,8 @@ save_config() {
 	json_get_var req_timeout connect_timeout
 	json_get_var req_checksum checksum_mode
 	json_get_var req_mirrors mirrors
+	json_get_var req_token github_token
+	json_get_var req_clear_token clear_github_token
 
 	state=$(state_get)
 	case "$state" in
@@ -816,6 +833,19 @@ save_config() {
 		follow) ;;
 		*) error_reply invalid_checksum_mode; return ;;
 	esac
+	case "$req_clear_token" in
+		1|true|on|yes) req_clear_token=1 ;;
+		*) req_clear_token=0 ;;
+	esac
+	if [ "$req_clear_token" = "0" ] && [ -n "$req_token" ]; then
+		case "$req_token" in
+			*[!A-Za-z0-9._-]*) error_reply invalid_github_token; return ;;
+		esac
+		if [ "${#req_token}" -gt 255 ]; then
+			error_reply invalid_github_token
+			return
+		fi
+	fi
 
 	mirrors_in="$STATE_DIR/mirrors.in"
 	mirrors_clean="$STATE_DIR/mirrors.clean"
@@ -869,6 +899,17 @@ EOF
 		error_reply config
 		return
 	fi
+	if [ "$req_clear_token" = "1" ]; then
+		if uci -q get github.main >/dev/null 2>&1; then
+			uci -q delete github.main.token 2>/dev/null || true
+			uci -q commit github || { error_reply config; return; }
+		fi
+	elif [ -n "$req_token" ]; then
+		uci -q get github.main >/dev/null 2>&1 || uci -q set github.main=github || { error_reply config; return; }
+		uci -q set "github.main.token=$req_token" && uci -q commit github || { error_reply config; return; }
+	fi
+	[ -f /etc/config/github ] && chmod 600 /etc/config/github 2>/dev/null || true
+	github_token=$(shared_github_token)
 	rm -f "$STATUS_FILE" "$META_FILE" "$RELEASES_FILE" "$IMAGE_FILE" "$PROGRESS_FILE" "$CURL_RC_FILE" "$STATE_DIR/mirrors.enabled"
 	archive_upgrade_log
 	: > "$LOG_FILE"
@@ -882,6 +923,11 @@ EOF
 	json_add_int connect_timeout "$req_timeout"
 	json_string_or_empty checksum_mode "$req_checksum"
 	json_string_or_empty mirrors "$req_mirrors_norm"
+	if [ -n "$github_token" ]; then
+		json_add_boolean token_configured 1
+	else
+		json_add_boolean token_configured 0
+	fi
 	json_dump
 }
 
@@ -977,7 +1023,7 @@ status_reply() {
 
 case "$1" in
 	list)
-		printf '%s\n' '{"status":{},"config":{},"save_config":{"repository":"","api_base":"","download_base":"","auto_retry":"1","retry_count":"3","connect_timeout":"15","checksum_mode":"official","mirrors":""},"check":{},"upgrade":{"tag":"","keep_config":"1"}}'
+		printf '%s\n' '{"status":{},"config":{},"save_config":{"repository":"","api_base":"","download_base":"","auto_retry":"1","retry_count":"3","connect_timeout":"15","checksum_mode":"official","mirrors":"","github_token":"","clear_github_token":""},"check":{},"upgrade":{"tag":"","keep_config":"1"}}'
 		;;
 	call)
 		input=$(cat)
