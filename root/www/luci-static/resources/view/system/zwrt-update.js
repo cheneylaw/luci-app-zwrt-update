@@ -83,6 +83,7 @@ const iconInfo = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const iconRetry = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><polyline points="20 4 20 11 13 11"/></svg>';
 const iconMirror = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg>';
 const iconFailed = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>';
+const iconLock = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';
 
 const styles = `
 .zwu-wrap {
@@ -107,6 +108,10 @@ const styles = `
 	--zwu-danger: #d04444;
 	--zwu-danger-soft: #fff0f0;
 	--zwu-danger-border: #f3cccc;
+	--zwu-disabled-bg: #edf0f5;
+	--zwu-disabled-border: #dfe4ec;
+	--zwu-disabled-text: #8b97a8;
+	--zwu-disabled-icon: #9ba6b5;
 	--zwu-code-bg: #111927;
 	--zwu-code-text: #cfdaea;
 	--zwu-shadow: 0 8px 28px rgba(34, 58, 94, 0.07);
@@ -141,6 +146,10 @@ html[data-darkmode="true"] .zwu-wrap,
 	--zwu-danger: #f07b7b;
 	--zwu-danger-soft: #361b1f;
 	--zwu-danger-border: #5a2a2f;
+	--zwu-disabled-bg: #1c2431;
+	--zwu-disabled-border: #293447;
+	--zwu-disabled-text: #657389;
+	--zwu-disabled-icon: #5c6b80;
 	--zwu-code-bg: #0a0f17;
 	--zwu-code-text: #b9c7da;
 	--zwu-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
@@ -391,21 +400,13 @@ html[data-darkmode="true"] .zwu-wrap,
 	text-decoration: none;
 	cursor: pointer;
 	box-shadow: none;
-	transition: transform .08s ease, box-shadow .15s ease, background-color .15s ease, border-color .15s ease;
+	transition: transform .08s ease, filter .15s ease, box-shadow .15s ease, background-color .15s ease, border-color .15s ease, color .15s ease;
 }
 
 .zwu-wrap .zwu-btn svg { display: block; width: 15px; height: 15px; flex-shrink: 0; }
 .zwu-wrap .zwu-btn:active { transform: translateY(1px); }
 .zwu-wrap .zwu-btn:focus-visible { outline: 2px solid var(--zwu-brand); outline-offset: 2px; }
 .zwu-wrap .zwu-keep-check:focus-visible { outline: 2px solid var(--zwu-brand); outline-offset: 2px; }
-
-.zwu-wrap .zwu-btn:disabled,
-.zwu-wrap .zwu-btn[disabled] {
-	opacity: .5;
-	cursor: not-allowed;
-	transform: none;
-	box-shadow: none;
-}
 
 .zwu-wrap .zwu-btn-primary {
 	background: var(--zwu-brand);
@@ -434,6 +435,41 @@ html[data-darkmode="true"] .zwu-wrap,
 	background: var(--zwu-brand-soft);
 	color: var(--zwu-brand);
 }
+
+/* 锁定期间保留按钮原位并统一置灰，解除后恢复原样 */
+.zwu-wrap .zwu-btn:disabled,
+.zwu-wrap .zwu-btn[disabled] {
+	border-color: var(--zwu-disabled-border);
+	background: var(--zwu-disabled-bg);
+	color: var(--zwu-disabled-text);
+	opacity: 1;
+	filter: none;
+	box-shadow: none;
+	transform: none;
+	cursor: not-allowed;
+}
+.zwu-wrap .zwu-btn:disabled svg,
+.zwu-wrap .zwu-btn[disabled] svg { color: var(--zwu-disabled-icon); opacity: .85; }
+.zwu-wrap .zwu-btn:disabled:hover,
+.zwu-wrap .zwu-btn[disabled]:hover {
+	border-color: var(--zwu-disabled-border);
+	background: var(--zwu-disabled-bg);
+	color: var(--zwu-disabled-text);
+	filter: none;
+}
+
+.zwu-lock-hint {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 10px;
+	color: var(--zwu-text-faint);
+	font-size: 11.5px;
+	line-height: 1.5;
+}
+.zwu-lock-hint[hidden] { display: none; }
+.zwu-lock-icon { display: inline-flex; width: 13px; height: 13px; flex-shrink: 0; color: var(--zwu-warn); }
+.zwu-lock-icon svg { display: block; width: 100%; height: 100%; }
 
 .zwu-save-hint { color: var(--zwu-text-faint); font-size: 12px; }
 .zwu-token-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
@@ -1613,10 +1649,19 @@ return view.extend({
 			try { cancelBtn.focus({ preventScroll: true }); } catch (e) { cancelBtn.focus(); }
 			try { confirmBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
 		});
-		const releaseLink = button('zwu-btn zwu-btn-ghost', '查看 Release', iconExternal, null);
-		releaseLink.setAttribute('target', '_blank');
-		releaseLink.setAttribute('rel', 'noopener noreferrer');
+		const releaseLink = button('zwu-btn zwu-btn-ghost', '查看 Release', iconExternal, function() {
+			if (releaseLink.disabled) return;
+			const releaseUrl = st.url && /^https?:\/\//.test(st.url) ? st.url : '';
+			if (releaseUrl) window.open(releaseUrl, '_blank', 'noopener,noreferrer');
+		});
 		const statusActions = E('div', { 'class': 'zwu-actions' }, [ checkBtn, upgradeBtn, releaseLink ]);
+		const lockHintIcon = E('span', { 'class': 'zwu-lock-icon', 'aria-hidden': 'true' });
+		lockHintIcon.innerHTML = iconLock;
+		const lockHintText = E('span', {});
+		const lockHint = E('div', { 'class': 'zwu-lock-hint', 'role': 'status', 'aria-live': 'polite', 'hidden': 'hidden' }, [
+			lockHintIcon,
+			lockHintText
+		]);
 
 		const confirmBtn = button('zwu-btn zwu-btn-danger', '确认下载并刷入', null, function() { doUpgrade(); });
 		const cancelBtn = button('zwu-btn zwu-btn-ghost', '取消', null, function() { closeConfirm(true); });
@@ -2140,19 +2185,23 @@ return view.extend({
 			const locked = busy || checkPending || upgradePending;
 			if (confirmOpen && (!available || locked)) confirmOpen = false;
 			const showConfirm = confirmOpen && available && !locked;
+			const releaseUrl = st.url && /^https?:\/\//.test(st.url) ? st.url : '';
 
+			// 主操作按钮始终保留原位，锁定期间只置灰禁用，不隐藏整行。
 			checkBtn.disabled = locked || showConfirm;
 			upgradeBtn.disabled = !available || locked || showConfirm;
-			upgradeBtn.style.display = available ? '' : 'none';
+			releaseLink.disabled = !releaseUrl || locked || showConfirm;
 			confirmBtn.disabled = upgradePending;
 
-			const releaseUrl = st.url && /^https?:\/\//.test(st.url) ? st.url : '';
-			releaseLink.style.display = releaseUrl ? '' : 'none';
-			if (releaseUrl) releaseLink.href = releaseUrl;
-			else releaseLink.removeAttribute('href');
-
 			confirmBox.style.display = showConfirm ? '' : 'none';
-			statusActions.style.display = (showConfirm || locked) ? 'none' : '';
+			if (showConfirm) {
+				lockHintText.textContent = '请先确认或取消下方操作，其他按钮已暂时锁定。';
+			} else if (checkPending || st.state === 'checking') {
+				lockHintText.textContent = '正在检查 GitHub Releases，完成后按钮会自动恢复。';
+			} else if (locked) {
+				lockHintText.textContent = '固件任务进行中，按钮保持置灰，任务结束后恢复。';
+			}
+			lockHint.hidden = !(showConfirm || locked);
 		}
 
 		function updateFirmwareTabDot(next) {
@@ -2674,6 +2723,7 @@ return view.extend({
 				infoItem('当前固件描述', currentDescEl, 'zwu-wide')
 			]),
 			statusActions,
+			lockHint,
 			confirmBox
 		]);
 
