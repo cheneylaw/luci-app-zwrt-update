@@ -58,15 +58,50 @@ jobs:
       - name: Download OpenWrt SDK
         run: |
           set -euo pipefail
-          base="https://downloads.openwrt.org/releases/25.12.0/targets/mediatek/filogic/"
-          sdk_file=$(curl -fsSL --retry 3 --connect-timeout 15 "$base" |
-            grep -oE 'openwrt-sdk-25\.12\.0-mediatek-filogic_[^"]*Linux-x86_64\.tar\.zst' |
-            head -n1)
-          [ -n "$sdk_file" ] || { echo "::error::Cannot find OpenWrt 25.12.0 SDK in $base"; exit 1; }
-          echo "Downloading $sdk_file"
-          curl -fL --retry 5 --retry-delay 10 --connect-timeout 20 \
-            -o "$RUNNER_TEMP/sdk.tar.zst" "$base$sdk_file"
-          curl -fsSL --retry 3 --connect-timeout 15 -o "$RUNNER_TEMP/sha256sums" "$base/sha256sums"
+          rel="releases/25.12.0/targets/mediatek/filogic"
+          bases=(
+            "https://downloads.openwrt.org"
+            "https://mirror.sjtu.edu.cn/openwrt"
+            "https://mirrors.ustc.edu.cn/openwrt"
+            "https://mirrors.tuna.tsinghua.edu.cn/openwrt"
+          )
+
+          sdk_file=""
+          for base in "${bases[@]}"; do
+            sdk_file=$(curl -fsSL --http1.1 --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 15 --max-time 60 "$base/$rel/" 2>/dev/null |
+              grep -oE 'openwrt-sdk-25\.12\.0-mediatek-filogic_[^"]*Linux-x86_64\.tar\.zst' |
+              head -n1 || true)
+            if [ -n "$sdk_file" ]; then
+              echo "Found SDK file on $base: $sdk_file"
+              break
+            fi
+          done
+          [ -n "$sdk_file" ] || { echo "::error::Cannot find OpenWrt 25.12.0 SDK on official site or mirrors"; exit 1; }
+
+          downloaded=0
+          for base in "${bases[@]}"; do
+            echo "Downloading $sdk_file from $base"
+            rm -f "$RUNNER_TEMP/sdk.tar.zst"
+            if curl --http1.1 -fL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 \
+              --speed-limit 400000 --speed-time 30 --max-time 480 \
+              -o "$RUNNER_TEMP/sdk.tar.zst" "$base/$rel/$sdk_file"; then
+              downloaded=1
+              break
+            fi
+            echo "Mirror failed or too slow, trying next: $base"
+          done
+          [ "$downloaded" = "1" ] || { echo "::error::Failed to download OpenWrt SDK from all mirrors"; exit 1; }
+
+          sha_ok=0
+          for base in "${bases[@]}"; do
+            if curl -fsSL --http1.1 --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 15 --max-time 60 \
+              -o "$RUNNER_TEMP/sha256sums" "$base/$rel/sha256sums"; then
+              sha_ok=1
+              break
+            fi
+          done
+          [ "$sha_ok" = "1" ] || { echo "::error::Failed to download OpenWrt SDK sha256sums"; exit 1; }
+
           expected=$(awk -v f="$sdk_file" '{name=$2; sub(/^\*/,"",name)} name==f {print $1}' "$RUNNER_TEMP/sha256sums")
           [ -n "$expected" ] || { echo "::error::No sha256 entry found for $sdk_file"; exit 1; }
           echo "$expected  $RUNNER_TEMP/sdk.tar.zst" | sha256sum -c -
